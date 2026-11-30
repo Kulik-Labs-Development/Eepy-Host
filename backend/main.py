@@ -179,7 +179,8 @@ def seed_mcp_templates():
     """Seed the admin-approved templates (HappyFox #1, eBay #2, Portainer #3,
     Warden #4, Proxmox VE #5, Tactical RMM #6 read-only + #7 read/command,
     Microsoft Clarity #8, BookStack #9, Cloudflare #10 Code Mode + #11 Full
-    Endpoint Tools, Spotify #12, Mercury Bank #13, Ghost Blog #14, Backblaze B2 #15) into the library.
+    Endpoint Tools, Spotify #12, Mercury Bank #13, Ghost Blog #14, Backblaze B2 #15,
+    Invoice Ninja #16) into the library.
 
     Each integration's MCP server code lives OUTSIDE this backend, in its own
     git submodule under integrations/ (happyfox-mcp →
@@ -292,6 +293,111 @@ def seed_mcp_templates():
                 "change_ticket_priority", "change_ticket_category",
                 "update_ticket_tags", "set_ticket_due_date",
                 "update_ticket_custom_fields",
+            ],
+        },
+        approved_by_admin=True,
+        enabled_global=True,
+    )
+
+    invoiceninja = MCPTemplate(
+        id="invoiceninja",
+        name="Invoice Ninja",
+        repo_url="https://github.com/Glitch3dPenguin/Invoice-Ninja-MCP",
+        description=(
+            "Manage an Invoice Ninja instance across 91 tools: clients, "
+            "invoices, quotes, payments, products, tasks, recurring invoices "
+            "(CRUD + start/stop), projects, credits, vendors, expenses, and "
+            "all 31 report endpoints (accounts receivable, client balances, "
+            "sales, tax summaries and more). Runs against YOUR Invoice Ninja "
+            "instance (self-hosted or hosted) with your own API token - "
+            "credentials stay encrypted at rest and are proxied through the "
+            "Eepy unified proxy."
+        ),
+        config_schema={
+            "category": "Finance / Invoicing",
+            "type": "object",
+            "properties": {
+                "INVOICE_NINJA_URL": {
+                    "type": "string",
+                    "label": "Invoice Ninja URL",
+                    "placeholder": "https://invoices.example.com",
+                    "help": "The base URL of your Invoice Ninja instance (self-hosted or hosted).",
+                    "required": True,
+                },
+                "INVOICE_NINJA_TOKEN": {
+                    "type": "password",
+                    "label": "API Token",
+                    "help": "Invoice Ninja: Settings > API > Tokens > Add New. Grant the scopes the agent needs (clients, invoices, quotes, payments, tasks, recurring, reports, projects, credits, vendors, expenses).",
+                    "required": True,
+                },
+                "INVOICE_NINJA_COMPANY_ID": {
+                    "type": "string",
+                    "label": "Company ID (optional)",
+                    "help": "Optional. Only needed for multi-company instances (sent as the X-API-Company-Id header).",
+                    "required": False,
+                },
+            },
+            "required": ["INVOICE_NINJA_URL", "INVOICE_NINJA_TOKEN"],
+        },
+        image_tag="ghcr.io/kulik-labs-development/eepy-host-invoiceninja",
+        runtime="mcp-server",
+        # Modular sidecar spec (same shape as happyfox/ghost): CI builds the
+        # integrations/invoiceninja-mcp submodule into the image below on
+        # every push, so the sidecar always runs exactly the upstream commit
+        # this repo pins. Transport = streamable-HTTP on :8000 at /mcp
+        # (stateless - the bridge dials http://<container>:8000/mcp per
+        # request on the internal eepy-sidecars network, so no auth gate and
+        # no Host allowlist, b2/happyfox precedent). The sidecar answers the
+        # bridge's spawn probe on GET / (200 JSON). Credentials ride env at
+        # spawn (env_mapping); the token is a password field (masked +
+        # encrypted at rest by the backend). Local dev (subprocess backend):
+        # stdio transport via subprocess_env; one-time
+        # `npm ci && npm run build` inside integrations/invoiceninja-mcp.
+        runtime_config={
+            "image": "ghcr.io/kulik-labs-development/eepy-host-invoiceninja:latest",
+            "command": ["node", "build/index.js"],
+            "cwd": "integrations/invoiceninja-mcp",
+            "env": {
+                "MCP_TRANSPORT": "streamable-http",
+                "PORT": "8000",
+            },
+            "subprocess_env": {"MCP_TRANSPORT": "stdio"},
+            "endpoint": "/mcp",
+            "port": "8000",
+            "env_mapping": {
+                "INVOICE_NINJA_URL": "INVOICE_NINJA_URL",
+                "INVOICE_NINJA_TOKEN": "INVOICE_NINJA_TOKEN",
+                "INVOICE_NINJA_COMPANY_ID": "INVOICE_NINJA_COMPANY_ID",
+            },
+            # Read-only probe for POST /config/{id}/test: hits the IN
+            # /api/v1/companies endpoint, so a bad token or URL fails loudly.
+            "test_tool": {"name": "test_connection", "arguments": {}},
+            # Best-effort tool list (91 tools at the submodule pin; admin
+            # discovery overwrites this with the authoritative tools/list).
+            "tool_names": [
+                "approve_quote", "convert_quote_to_invoice", "create_client", "create_credit",
+                "create_expense", "create_invoice", "create_product", "create_project",
+                "create_quote", "create_recurring_invoice", "create_task", "create_vendor",
+                "credit_action", "delete_client", "delete_credit", "delete_expense",
+                "delete_invoice", "delete_project", "delete_quote", "delete_recurring_invoice",
+                "delete_task", "delete_vendor", "get_accounts_receivable_detail_report", "get_accounts_receivable_summary_report",
+                "get_activities_report", "get_client", "get_client_balance_report", "get_client_contacts_report",
+                "get_client_locations_report", "get_client_sales_report", "get_clients_report", "get_contacts_report",
+                "get_credit", "get_credits_report", "get_documents_report", "get_expense",
+                "get_expenses_report", "get_invoice", "get_invoice_items_report", "get_invoices_report",
+                "get_locations_report", "get_payment", "get_payments_report", "get_product_sales_report",
+                "get_products_report", "get_profitloss_report", "get_project", "get_projects_report",
+                "get_purchase_order_items_report", "get_purchase_orders_report", "get_quote", "get_quote_items_report",
+                "get_quotes_report", "get_recurring_invoice", "get_recurring_invoice_items_report", "get_recurring_invoices_report",
+                "get_task", "get_tasks_report", "get_tax_period_report", "get_tax_summary_report",
+                "get_user_sales_report", "get_vendor", "get_vendors_report", "list_clients",
+                "list_credits", "list_expenses", "list_invoices", "list_payments",
+                "list_products", "list_projects", "list_quotes", "list_recurring_invoices",
+                "list_tasks", "list_vendors", "log_task_time", "mark_invoice_paid",
+                "mark_invoice_sent", "search_clients", "send_invoice_email", "send_quote_email",
+                "start_recurring_invoice", "start_task", "stop_recurring_invoice", "stop_task",
+                "test_connection", "update_credit", "update_expense", "update_project",
+                "update_recurring_invoice", "update_task", "update_vendor",
             ],
         },
         approved_by_admin=True,
@@ -2135,6 +2241,7 @@ def seed_mcp_templates():
     try:
         for spec in (happyfox, ebay, portainer, warden, proxmox, trmm, trmm_exec, clarity, bookstack,
                     cloudflare, cloudflare_full, uber, ubereats, microsoft365, spotify, mercury, ghost, b2,
+                    invoiceninja,
                     homeassistant):
             existing = db.query(MCPTemplate).filter(MCPTemplate.id == spec.id).first()
             if existing:

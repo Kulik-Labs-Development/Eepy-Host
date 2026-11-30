@@ -328,6 +328,24 @@ docker container in production), short-lived and idle-reaped.
   flow is CIDM - no RFC 7591 DCR - and self-hosted HA has no issuer). No
   test_tool: the connection test falls back to handshake + tools/list (a
   bad token 401s at MCP initialize).
+ - Invoice Ninja is Template #16, same modular pattern from the
+  `integrations/invoiceninja-mcp` git submodule (github.com/Glitch3dPenguin/
+  Invoice-Ninja-MCP — TypeScript/Node, 91 tools over the Invoice Ninja v6
+  API: clients, invoices, quotes, payments, products, tasks, recurring
+  invoices (CRUD + start/stop), projects, credits, vendors, expenses, and
+  all 31 report endpoints). The upstream serves streamable-HTTP natively
+  (`MCP_TRANSPORT=streamable-http` — stateless StreamableHTTPServerTransport
+  at :8000 `/mcp`, `GET /` answers the bridge's spawn probe with 200 JSON;
+  stdio remains the default for the npm package), so the sidecar runs the
+  plain upstream build with NO adapter. No auth gate (internal
+  eepy-sidecars network — b2/happyfox containment precedent); the TS SDK's
+  Host validation is off by default and the upstream configures no
+  allowedHosts, so the bridge's container-IP dial passes as-is. User
+  credentials ride env at spawn (`INVOICE_NINJA_URL` +
+  `INVOICE_NINJA_TOKEN` + optional `INVOICE_NINJA_COMPANY_ID`); connection
+  test = `test_connection` (read-only GET /api/v1/companies). Local-dev
+  (subprocess) path: Node 18+ on PATH + one-time
+  `npm ci && npm run build` in the submodule.
  - The unified proxy (`/api/mcp/proxy/{template_id}/{tool_name}`) routes by
   template `runtime`: `mcp-server` → generic bridge (`api/mcp_bridge.py`),
   `native` → hardcoded `TEMPLATE_REGISTRY` (HappyFox reference path, kept for
@@ -493,6 +511,8 @@ docker container in production), short-lived and idle-reaped.
 │   │                         #    HTTP mode on :3000 at /mcp)
 │   ├── Dockerfile.ghost      #   (mirrors the upstream Dockerfile; single-file
 │   │                         #    Python/FastMCP server; mcp 1.x pinned upstream)
+│   ├── Dockerfile.invoiceninja # (node:20-alpine; npm ci + tsc build of the
+│   │                         #    submodule; streamable-HTTP on :8000 at /mcp)
 │   ├── happyfox-mcp/         # GIT SUBMODULE → Glitch3dPenguin/happyfox-mcp
 │   ├── ebay-mcp/             # GIT SUBMODULE → YosefHayim/ebay-mcp
 │   ├── portainer-mcp/        # GIT SUBMODULE → portainer/portainer-mcp
@@ -502,7 +522,8 @@ docker container in production), short-lived and idle-reaped.
 │   ├── clarity-mcp/          # GIT SUBMODULE → microsoft/clarity-mcp-server
 │   ├── bookstack-mcp/        # GIT SUBMODULE → pnocera/bookstack-mcp-server
 │   ├── spotify-mcp/          # GIT SUBMODULE → marcelmarais/spotify-mcp-server
-│   └── ghost-blog-mcp/       # GIT SUBMODULE → Glitch3dPenguin/ghost-blog-mcp
+│   ├── ghost-blog-mcp/       # GIT SUBMODULE → Glitch3dPenguin/ghost-blog-mcp
+│   └── invoiceninja-mcp/     # GIT SUBMODULE → Glitch3dPenguin/Invoice-Ninja-MCP
 └── assets/
 ```
 
@@ -1133,7 +1154,7 @@ proxies each `tools/call` to `POST /api/mcp/proxy/{template}/{tool}`):
   (a plain clone leaves the submodule dir empty until
   `git submodule update --init`).
 - **Two CI workflows, both on push to main:** `CI` (ruff+pytest, eslint+tsc —
-  no image builds) and   `Build and Push to GHCR`, which builds **thirteen**
+  no image builds) and   `Build and Push to GHCR`, which builds **fourteen**
   images: `eepy-host-backend`, `eepy-host-frontend`, `eepy-host-happyfox`
   (sidecar, built from the submodule via `integrations/Dockerfile.happyfox`),
   `eepy-host-ebay` (sidecar, via `integrations/Dockerfile.ebay`),
@@ -1152,6 +1173,9 @@ proxies each `tools/call` to `POST /api/mcp/proxy/{template}/{tool}`):
   from the integrations/ghost-blog-mcp submodule)
   and `eepy-host-b2` (sidecar, via `integrations/Dockerfile.b2` — built from
   the integrations/b2-mcp submodule)
+  and `eepy-host-invoiceninja` (sidecar, via
+  `integrations/Dockerfile.invoiceninja` — built from the
+  integrations/invoiceninja-mcp submodule)
   — all sidecars built with the repo root as build context. So every push to
   main refreshes all deployed images.
   - **Seed roll-forward:** `seed_mcp_templates()` in `main.py` updates the
