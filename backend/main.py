@@ -2237,12 +2237,76 @@ def seed_mcp_templates():
         enabled_global=True,
     )
 
+    # ElevenLabs (first party) - ElevenLabs' own hosted MCP server
+    # (api.elevenlabs.io, streamable HTTP at /v1/mcp): per-user sign-in to
+    # the user's OWN ElevenLabs account, no sidecar. The protected resource
+    # advertises its authorization server via RFC 9728 (the 401 carries
+    # resource_metadata; api.us.elevenlabs.io), which declares
+    # client_id_metadata_document support and exposes NO RFC 7591
+    # registration endpoint, and accepts public PKCE clients
+    # (token_endpoint_auth_methods includes "none"). So instead of DCR the
+    # gateway SERVES a public client ID metadata document
+    # (/api/mcp/oauth/cimd/elevenlabs) and that document's URL is the
+    # static client_id (client ID by reference). No client_secret, no
+    # per-user registration; tokens are stored encrypted and refreshed.
+    # v1 = the US region endpoints (token endpoint on api.us.elevenlabs.io;
+    # other regions would each need their own authorization server). No
+    # upstream repo: repo_url points at ElevenLabs' docs page.
+    from api.mcp_oauth import cimd_document_url
+
+    elevenlabs = MCPTemplate(
+        id="elevenlabs",
+        name="ElevenLabs (First Party)",
+        repo_url="https://elevenlabs.io/docs/eleven-api/resources/mcp-server",
+        description=(
+            "First-party MCP server hosted by ElevenLabs (api.elevenlabs.io) "
+            "- not built or operated by Eepy; the gateway only brokers the "
+            "sign-in. Generate speech and music, create and design voices, "
+            "make images and videos, and manage flows and speech history in "
+            "your own ElevenLabs account. No sidecar to run and no API key "
+            "to enter: users sign in to their own ElevenLabs account in the "
+            "browser (OAuth authorization code + PKCE) using a client the "
+            "Eepy gateway describes to ElevenLabs; tokens are stored "
+            "encrypted and refreshed automatically. v1 uses the US region "
+            "endpoints."
+        ),
+        config_schema={},
+        runtime="mcp-server",
+        runtime_config={
+            "url": "https://api.elevenlabs.io",
+            "endpoint": "/v1/mcp",
+            "env_mapping": {"access_token": "ELEVENLABS_ACCESS_TOKEN"},
+            "headers": {"Authorization": "Bearer {{ELEVENLABS_ACCESS_TOKEN}}"},
+            "oauth": {
+                "authorize_endpoint": "https://elevenlabs.io/app/oauth/authorize",
+                "token_endpoint": "https://api.us.elevenlabs.io/v1/oauth/token",
+                # Public (PKCE) client by reference: the gateway serves a
+                # client ID metadata document at this URL (RFC 9728 CIMD -
+                # ElevenLabs advertises support and has no RFC 7591
+                # registration endpoint), so the document's URL is the
+                # static client_id. No client_secret, no DCR.
+                "client_id": cimd_document_url("elevenlabs"),
+                "dcr": False,
+                "scopes": (
+                    "text_to_speech voice_generation "
+                    "image_video_generation flows speech_history_read "
+                    "user_read"
+                ),
+                "auth_label": "ElevenLabs",
+                "resource": "https://api.elevenlabs.io/v1/mcp",
+            },
+        },
+        approved_by_admin=True,
+        enabled_global=True,
+    )
+
     db = SessionLocal()
     try:
         for spec in (happyfox, ebay, portainer, warden, proxmox, trmm, trmm_exec, clarity, bookstack,
                     cloudflare, cloudflare_full, uber, ubereats, microsoft365, spotify, mercury, ghost, b2,
                     invoiceninja,
-                    homeassistant):
+                    homeassistant,
+                    elevenlabs):
             existing = db.query(MCPTemplate).filter(MCPTemplate.id == spec.id).first()
             if existing:
                 existing.name = spec.name

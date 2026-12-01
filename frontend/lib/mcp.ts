@@ -40,6 +40,7 @@ export const APP_ICONS: Record<string, string> = {
   'home-assistant': '/app-icons/homeassistant.png',
   b2: '/app-icons/b2.png',
   invoiceninja: '/app-icons/invoiceninja.png',
+  elevenlabs: '/app-icons/elevenlabs.png',
 };
 
 export function templateIcon(templateId: string): string | null {

@@ -346,6 +346,36 @@ docker container in production), short-lived and idle-reaped.
   test = `test_connection` (read-only GET /api/v1/companies). Local-dev
   (subprocess) path: Node 18+ on PATH + one-time
   `npm ci && npm run build` in the submodule.
+ - ElevenLabs is Template #17, the first **CIMD (client ID metadata
+  document)** hosted OAuth integration: ElevenLabs' own hosted remote MCP
+  (api.elevenlabs.io, streamable HTTP at /v1/mcp) — no sidecar, no
+  submodule, no upstream repo (the docs page is the repo_url). The
+  authorization server (api.us.elevenlabs.io) declares
+  client_id_metadata_document_supported and offers NO RFC 7591 registration
+  endpoint (live probes 11-30: unauthenticated POST /v1/mcp 401s with
+  RFC 9728 resource_metadata; the PRM names the authorization server; their
+  consent app serves the gateway's parameter shape), so the gateway SERVES
+  a public client metadata document at GET /api/mcp/oauth/cimd/{template_id}
+  (mcp_endpoints route; document body from mcp_oauth.cimd_document, built
+  from the seeded template = the single source of truth for the document
+  URL, redirect, and scopes) and the document's URL is the static
+  oauth.client_id — complete_config_for_user passes it through as-is (no
+  dcr flag, no client_id_field: zero DCR). Public PKCE client
+  (token_endpoint_auth_method "none" per the provider's metadata),
+  code + refresh_token grants; the authorize URL carries
+  resource=https://api.elevenlabs.io/v1/mcp (RFC 8707, the layer already
+  sends it). Scope v1 = text_to_speech voice_generation
+  image_video_generation flows speech_history_read user_read
+  (ads/convai/webhooks/dictionaries excluded, widenable later); the token
+  blob rides the standard access_token -> ELEVENLABS_ACCESS_TOKEN
+  env_mapping + Bearer header (the Mercury/Cloudflare hosted shape) and
+  refreshes via the existing refresh path. No test_tool: the connection
+  test falls back to handshake + tools/list (a bad token 401s at MCP
+  initialize). v1 = US region endpoints (region URLs exist for isolated
+  data-residency workspaces — the per-user URL variant is the later
+  HA-pattern extension). E2E gate = the user's first connect runs the real
+  consent round trip (code exchange + refresh not yet verified live at
+  build time).
  - The unified proxy (`/api/mcp/proxy/{template_id}/{tool_name}`) routes by
   template `runtime`: `mcp-server` → generic bridge (`api/mcp_bridge.py`),
   `native` → hardcoded `TEMPLATE_REGISTRY` (HappyFox reference path, kept for

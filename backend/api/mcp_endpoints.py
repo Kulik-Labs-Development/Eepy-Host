@@ -768,6 +768,25 @@ def mcp_oauth_authorize(
     return {"url": url}
 
 
+@router.get("/oauth/cimd/{template_id}")
+def mcp_oauth_cimd_document(template_id: str):
+    """Public client ID metadata document (CIMD) for hosted OAuth templates
+    whose authorization server supports client_id_metadata_document and has
+    no dynamic client registration (ElevenLabs). The provider fetches this
+    URL server-side during the user's sign-in, so it is PUBLIC by design:
+    client metadata only - no credentials, no tokens, no user data, and no
+    user session is needed or accepted. Unknown or non-CIMD template ids
+    404 (the document body is built from the seeded template - the single
+    source of truth for the redirect and scopes)."""
+    doc = mcp_oauth.cimd_document(template_id)
+    if doc is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No client metadata document for template '{template_id}'.",
+        )
+    return doc
+
+
 @router.get("/oauth/callback")
 async def mcp_oauth_callback(
     request: Request,

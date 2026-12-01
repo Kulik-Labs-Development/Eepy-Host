@@ -129,6 +129,62 @@ def oauth_config(template: MCPTemplate) -> dict[str, Any] | None:
     return cfg
 
 
+# --- Client ID metadata documents (CIMD) -----------------------------------
+# Hosted templates whose authorization server declares
+# client_id_metadata_document_supported and offers NO RFC 7591 registration
+# endpoint (ElevenLabs, live probes 11-30) cannot use DCR. Instead the
+# gateway SERVES a public client metadata document and the document's URL is
+# the client_id presented in the authorize URL (client ID by reference).
+# The document is PUBLIC by design: the provider fetches it server-side
+# during the user's browser sign-in, so it carries client metadata only -
+# no credentials, no tokens, no user data.
+CIMD_PATH_PREFIX = "/api/mcp/oauth/cimd"
+
+
+def cimd_document_url(template_id: str, base_url: str | None = None) -> str:
+    """The public URL at which the template's client metadata document is
+    served - the static client_id for CIMD templates (derived from the same
+    canonical base URL as the callback, so the registered redirect and the
+    document's redirect_uris entry can never diverge)."""
+    base = (base_url or oauth_base_url()).rstrip("/")
+    return f"{base}{CIMD_PATH_PREFIX}/{template_id}"
+
+
+def cimd_document(template_id: str) -> dict[str, Any] | None:
+    """The client metadata document body for a CIMD template, or None when
+    the template is not CIMD (unknown id, or its oauth client_id is not its
+    own document URL - e.g. DCR or static-client templates). Fields are the
+    RFC 7591 client metadata set + the client_id self-reference; the client
+    is public (PKCE): token_endpoint_auth_method "none" is what the
+    provider's authorization server metadata declares (ElevenLabs: none,
+    client_secret_post, private_key_jwt)."""
+    db: Session = SessionLocal()
+    try:
+        template = db.query(MCPTemplate).filter(MCPTemplate.id == template_id).first()
+    finally:
+        db.close()
+    if not template:
+        return None
+    cfg = (template.runtime_config or {}).get("oauth") or {}
+    if not isinstance(cfg, dict):
+        return None
+    doc_url = cimd_document_url(template_id)
+    if str(cfg.get("client_id") or "").strip() != doc_url:
+        return None
+    scopes = str(cfg.get("scopes") or "").strip()
+    return {
+        "client_id": doc_url,
+        "client_name": "Eepy Host",
+        "client_uri": "https://eepy.host",
+        "redirect_uris": [default_redirect_uri(oauth_base_url())],
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "token_endpoint_auth_method": "none",
+        "code_challenge_methods": ["S256"],
+        **({"scope": scopes} if scopes else {}),
+    }
+
+
 # Endpoints already SSRF-guarded this process (admin static config — the guard
 # runs once, like the bridge's per-registration url check).
 _guarded_endpoints: set[str] = set()
