@@ -33,14 +33,14 @@ export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: 'Eepy Host',
-  description: 'Cozy retro hosting for MCP servers',
+  description: 'The cozy, vibe-focused MCP platform for people and agents',
   icons: {
     icon: '/favicon.png',
   },
   openGraph: {
     siteName: 'Eepy Host',
     title: 'Eepy Host',
-    description: 'Cozy retro hosting for MCP servers',
+    description: 'The cozy, vibe-focused MCP platform for people and agents',
     url: 'https://eepy.host/',
     type: 'website',
     images: [
@@ -55,7 +55,7 @@ export const metadata: Metadata = {
   twitter: {
     card: 'summary_large_image',
     title: 'Eepy Host',
-    description: 'Cozy retro hosting for MCP servers',
+    description: 'The cozy, vibe-focused MCP platform for people and agents',
     images: ['https://eepy.host/og-image.png'],
   },
 };
