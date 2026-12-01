@@ -37,6 +37,27 @@ export const metadata: Metadata = {
   icons: {
     icon: '/favicon.png',
   },
+  openGraph: {
+    siteName: 'Eepy Host',
+    title: 'Eepy Host',
+    description: 'Cozy retro hosting for MCP servers',
+    url: 'https://eepy.host/',
+    type: 'website',
+    images: [
+      {
+        url: 'https://eepy.host/og-image.png',
+        width: 1200,
+        height: 630,
+        alt: 'Eepy-chan, the sleepy Eepy Host mascot, on a cloud with the Eepy Host banner',
+      },
+    ],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Eepy Host',
+    description: 'Cozy retro hosting for MCP servers',
+    images: ['https://eepy.host/og-image.png'],
+  },
 };
 
 export default function RootLayout({
