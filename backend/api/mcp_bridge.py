@@ -627,9 +627,16 @@ async def spawn_instance(template: MCPTemplate, key: str,
             url = _HEADER_PLACEHOLDER.sub(_url_sub, url).strip()
         if not url.lower().startswith("https://"):
             raise BridgeError("Resolved template url must use https.")
-        endpoint = str(cfg.get("endpoint") or "/mcp")
-        if not endpoint.startswith("/"):
-            endpoint = "/" + endpoint
+        # An explicit empty endpoint = no path suffix (the URL is the full
+        # endpoint - e.g. the Zoho MCP URL, which carries its own path and
+        # key); a missing key keeps the historical /mcp default.
+        endpoint = cfg.get("endpoint")
+        if endpoint is None:
+            endpoint = "/mcp"
+        else:
+            endpoint = str(endpoint)
+            if endpoint and not endpoint.startswith("/"):
+                endpoint = "/" + endpoint
         try:
             # Full SSRF guard (DNS) once per registration, off-loop; reused
             # instances never re-run it.

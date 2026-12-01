@@ -395,6 +395,47 @@ docker container in production), short-lived and idle-reaped.
   boot if removed); ~30 Graph tools upstream as-is (zero fork); Power
   Automate tools error until a flow-credential leg exists (documented,
   not patched). Test: backend/tests/test_mcp_outlook.py.
+ - X (Twitter) is Template #20, the first of the shared hosted remote-MCP
+  class: the bridge's url instance kind + the hosted per-user OAuth layer
+  (no new mechanism, no sidecar, no submodule). X's own hosted MCP server
+  (api.x.com/mcp, streamable HTTP), per-user OAuth 2.1 public PKCE (S256
+  per their live-verified AS metadata). The client_id is PER USER
+  (client_id_field = X_CLIENT_ID): X keeps ONE live OAuth grant per
+  (app, user), so a shared admin app is structurally impossible (a second
+  connect on the same app revokes the first) — each user's own free X
+  Developer Portal app registers the Eepy login callback. Scopes include
+  offline.access; the developer.* portal-management scopes are
+  deliberately out (the ?read_only=true upstream variant and the zero-auth
+  X Docs MCP at docs.x.com/mcp are follow-up card ideas).
+ - Zoho MCP is Template #21, the per-user full-endpoint variant of the
+  class: the user creates their own free server in the Zoho MCP console
+  (unlimited servers, all data centres) and pastes the console-issued MCP
+  URL (ZOHO_MCP_URL, type password — the URL embeds the API key, treat it
+  like a password, regenerate there to rotate). Seed endpoint = the
+  explicit "" (no /mcp suffix — the bridge's empty-endpoint handling);
+  the identity env_mapping passes the per-user URL into the sidecar env
+  (the HA shape); no headers (the key rides in the URL). No oauth section
+  yet: Zoho's "Authorization on Demand" first-connect behavior is settled
+  by Max's live probe (create a server, paste the URL, connect) — if it
+  needs OAuth, the section lands in a follow-up commit over the same
+  mechanism.
+ - Atlassian (Jira/Confluence/Bitbucket) is Template #22, the CIMD
+  variant of the class: Atlassian's official cloud-hosted remote MCP
+  (mcp.atlassian.com, the recommended v2 gateway at /v2/mcp?tools=all).
+  Live probes 12-01: unauth POST /v2/mcp 401s with RFC 9728
+  resource_metadata; the PRM names a per-deployment authorization server
+  (an auth.atlassian.com issuer) declaring BOTH DCR and
+  client_id_metadata_document_supported — the seed uses the CIMD path
+  (the proven ElevenLabs shape: document served at
+  /api/mcp/oauth/cimd/atlassian, its URL is the static client_id, public
+  PKCE S256). Their per-product permission groups + admin toggles are the
+  silo (delete-class tools off by default server-side), so per-user
+  siloing needs no Eepy-side work. Scope v1 = identity + offline_access +
+  email + read/write/search :agent-interface for jira/confluence/jsm/
+  bitbucket/projects (delete/manage out, widenable later); the optional
+  API-token auth variant (email + API token) is the follow-up card idea
+  for orgs that block OAuth. Tests for all three:
+  backend/tests/test_mcp_remote_mcp.py.
  - The unified proxy (`/api/mcp/proxy/{template_id}/{tool_name}`) routes by
   template `runtime`: `mcp-server` → generic bridge (`api/mcp_bridge.py`),
   `native` → hardcoded `TEMPLATE_REGISTRY` (HappyFox reference path, kept for

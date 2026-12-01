@@ -180,7 +180,8 @@ def seed_mcp_templates():
     Warden #4, Proxmox VE #5, Tactical RMM #6 read-only + #7 read/command,
     Microsoft Clarity #8, BookStack #9, Cloudflare #10 Code Mode + #11 Full
     Endpoint Tools, Spotify #12, Mercury Bank #13, Ghost Blog #14, Backblaze B2 #15,
-    Invoice Ninja #16) into the library.
+    Invoice Ninja #16, ElevenLabs #17, Outlook Personal + Business #18/#19,
+    X #20, Zoho #21, Atlassian #22) into the library.
 
     Each integration's MCP server code lives OUTSIDE this backend, in its own
     git submodule under integrations/ (happyfox-mcp →
@@ -2355,6 +2356,234 @@ def seed_mcp_templates():
         enabled_global=True,
     )
 
+    # X (Twitter) — X's own hosted MCP server (api.x.com/mcp, streamable
+    # HTTP, protocol 2025-06-18, serverInfo "xmcp"): no sidecar, no
+    # upstream repo. Per-user OAuth 2.1, public PKCE (their authorization
+    # server metadata, live-verified 12-01: S256 only, token_endpoint_auth
+    # includes "none"). The client_id is PER USER (client_id_field): X
+    # keeps ONE live OAuth grant per (app, user), so a shared admin app
+    # cannot serve many users — a second connect on the same app revokes
+    # the first. Each user registers their own free app in the X Developer
+    # Portal with Eepy's login callback and pastes its client ID (the
+    # Spotify client_id_field shape, no client_secret). The scope set
+    # includes offline.access for the gateway refresh; the developer.*
+    # scopes are deliberately excluded (developer-portal management is not
+    # what this card is for). The ?read_only=true upstream variant and the
+    # zero-auth X Docs MCP (docs.x.com/mcp) are the follow-up card ideas.
+    x = MCPTemplate(
+        id="x",
+        name="X (Twitter)",
+        repo_url="https://docs.x.com/tools/mcp",
+        description=(
+            "Post and manage on X (Twitter) through X's own hosted MCP "
+            "server at api.x.com: read and send posts, manage media, "
+            "follows, lists, blocks, bookmarks, and direct messages (the "
+            "live tools/list is authoritative). No sidecar to run and "
+            "nothing to install — the connection is a browser sign-in to "
+            "YOUR X account (OAuth 2.1 authorization code + PKCE) against "
+            "your own free X app. Because X keeps one live OAuth grant "
+            "per app per account, each account uses its own app: create "
+            "one in the X Developer Portal with the Eepy login callback "
+            "as its redirect URI and paste the client ID. Tokens are "
+            "stored encrypted at rest and refreshed automatically."
+        ),
+        config_schema={
+            "category": "Social",
+            "type": "object",
+            "properties": {
+                "X_CLIENT_ID": {
+                    "type": "string",
+                    "label": "X App Client ID",
+                    "placeholder": "your app's client ID",
+                    "help": (
+                        "X Developer Portal (developer.x.com) > Projects & Apps > your app "
+                        "> Settings > Your app: the Client ID. Add "
+                        "https://api.eepy.host/api/mcp/oauth/callback to the app's Redirect "
+                        "URIs. Each X account needs its own app (X logs an account out of "
+                        "all other apps on a new grant), so this is your own app, not a "
+                        "shared one. Leave blank when editing to keep the stored value."
+                    ),
+                    "required": True,
+                },
+            },
+            "required": ["X_CLIENT_ID"],
+        },
+        runtime="mcp-server",
+        runtime_config={
+            "url": "https://api.x.com",
+            "endpoint": "/mcp",
+            "env_mapping": {"access_token": "X_ACCESS_TOKEN"},
+            "headers": {"Authorization": "Bearer {{X_ACCESS_TOKEN}}"},
+            "oauth": {
+                "authorize_endpoint": "https://x.com/i/oauth2/authorize",
+                "token_endpoint": "https://api.x.com/2/oauth2/token",
+                # Per-user public (PKCE) client: the client_id comes from
+                # the user's stored X_CLIENT_ID config field, not from
+                # runtime_config (a shared admin app is structurally
+                # impossible here — see the block comment).
+                "client_id_field": "X_CLIENT_ID",
+                "dcr": False,
+                "scopes": (
+                    "users.read users.email tweet.read tweet.write "
+                    "media.write follows.read mute.read like.read "
+                    "list.read list.write block.read block.write "
+                    "bookmark.read bookmark.write dm.read dm.write "
+                    "calls.read calls.write broadcast.read space.read "
+                    "offline.access"
+                ),
+                "auth_label": "X",
+                "resource": "https://api.x.com/mcp",
+            },
+        },
+        approved_by_admin=True,
+        enabled_global=True,
+    )
+
+    # Zoho — Zoho's hosted MCP servers (mcp.zoho.com): the user creates
+    # their OWN free server in the Zoho MCP console (unlimited servers,
+    # all data centres, no extra API limits), selects the tools (Zoho
+    # Mail ~60 tools user+admin, other Zoho services, third-party
+    # servers can join), and the console issues a unique MCP URL with an
+    # embedded API key (regeneratable — treat it like a password). The
+    # URL is the FULL endpoint, so the seed endpoint is "" (no path
+    # suffix — the bridge's per-user {{ZOHO_MCP_URL}} resolution). The
+    # identity env_mapping is what passes the per-user URL into the
+    # sidecar env (map_env drops unmapped credential fields — the Home
+    # Assistant shape); no headers are needed: the key rides in the URL
+    # itself. Zoho's default "Authorization on Demand" means the first
+    # client connect may present Zoho's own authorization screen for the
+    # server's account; Max's first-connect probe settles whether the
+    # headless URL+key connect needs it (if it does, the oauth section
+    # lands in a follow-up commit — the mechanism is already generic).
+    # No sidecar, no upstream repo.
+    zoho = MCPTemplate(
+        id="zoho",
+        name="Zoho MCP",
+        repo_url="https://www.zoho.com/mail/help/mcp/getting-started.html",
+        description=(
+            "Connect to your own Zoho MCP server at mcp.zoho.com: Zoho "
+            "Mail (send, search, list, move, delete, labels, folders, "
+            "forwarding, vacation, tasks — plus admin tools for users, "
+            "groups, and domains), other Zoho services, and third-party "
+            "servers, whatever tools you added to the server. Free, "
+            "unlimited servers, every Zoho data centre. Create a server "
+            "in the Zoho MCP console, pick the tools, and paste the MCP "
+            "URL from the Connect panel — it embeds your API key, so "
+            "treat it like a password. Only this account can see it here "
+            "(per-user silo). No sidecar to run: Eepy dials your URL "
+            "directly."
+        ),
+        config_schema={
+            "category": "Email / Productivity",
+            "type": "object",
+            "properties": {
+                "ZOHO_MCP_URL": {
+                    "type": "password",
+                    "label": "Zoho MCP URL",
+                    "placeholder": "https://mcp.zoho.com/...",
+                    "help": (
+                        "Zoho MCP console (mcp.zoho.com) > create your server (pick the tools) "
+                        "> Connect panel: the MCP URL shown there. It embeds your API key — "
+                        "treat it like a password (anyone with it can use this server) and "
+                        "regenerate it there to rotate. Leave blank when editing to keep the "
+                        "stored value."
+                    ),
+                    "required": True,
+                },
+            },
+            "required": ["ZOHO_MCP_URL"],
+        },
+        runtime="mcp-server",
+        runtime_config={
+            # Per-user endpoint: the console-issued URL is the full
+            # endpoint (its own path + embedded key). Explicit "" = no
+            # path suffix (the missing-key /mcp default does not apply).
+            "url": "{{ZOHO_MCP_URL}}",
+            "endpoint": "",
+            # Identity pass-through: without an env_mapping the user's
+            # credential field never reaches the sidecar env, and the
+            # url placeholder would fail to resolve (the HA shape).
+            "env_mapping": {"ZOHO_MCP_URL": "ZOHO_MCP_URL"},
+        },
+        approved_by_admin=True,
+        enabled_global=True,
+    )
+
+    # Atlassian — Atlassian's official cloud-hosted remote MCP
+    # (mcp.atlassian.com, the recommended v2 gateway at /v2/mcp): per-user
+    # OAuth 2.1, no sidecar, nothing to vendor (the GitHub repo is client
+    # packaging + skills, Apache-2.0 — the server is theirs). Live probes
+    # 12-01: unauth POST /v2/mcp 401s with RFC 9728 resource_metadata; the
+    # PRM names the per-deployment authorization server (an
+    # auth.atlassian.com issuer), which declares BOTH RFC 7591 DCR and
+    # client_id_metadata_document — the seed uses the CIMD path (the
+    # ElevenLabs shape, zero new mechanism): the gateway serves the client
+    # metadata document and its URL is the static client_id. Public PKCE
+    # (S256; token_endpoint_auth_methods includes "none"). Every action
+    # respects the user's existing Atlassian access controls (their
+    # per-product permission groups + admin toggles are the silo;
+    # delete-class tools are off by default server-side), so per-user
+    # siloing needs no Eepy-side work. ?tools=all = the full gateway tool
+    # list (Jira, Confluence, JSM, Bitbucket, Compass, Loom, Projects/
+    # Goals/Teams, Teamwork Graph). The optional API-token auth variant
+    # (email + API token) is the follow-up card idea for orgs that block
+    # OAuth.
+    atlassian = MCPTemplate(
+        id="atlassian",
+        name="Atlassian (Jira/Confluence/Bitbucket)",
+        repo_url="https://github.com/atlassian/atlassian-mcp-server",
+        description=(
+            "Work across your Atlassian Cloud site through Atlassian's own "
+            "hosted MCP server (mcp.atlassian.com): Jira, Confluence, "
+            "Jira Service Management, Bitbucket, Projects/Goals/Teams, and "
+            "more (the live tools/list is authoritative with the full "
+            "gateway tool set). No sidecar to run: the connection is a "
+            "browser sign-in to YOUR Atlassian account (OAuth 2.1 "
+            "authorization code + PKCE) — no app registration on your "
+            "side — and every action respects the access controls and "
+            "permission groups your site admin already set, so what you "
+            "can do here is exactly what you can do in the product. "
+            "Tokens are stored encrypted at rest and refreshed "
+            "automatically. Hosted by Atlassian, not built or operated by "
+            "Eepy — the gateway only brokers the sign-in."
+        ),
+        config_schema={},
+        runtime="mcp-server",
+        runtime_config={
+            "url": "https://mcp.atlassian.com",
+            "endpoint": "/v2/mcp?tools=all",
+            "env_mapping": {"access_token": "ATLASSIAN_ACCESS_TOKEN"},
+            "headers": {"Authorization": "Bearer {{ATLASSIAN_ACCESS_TOKEN}}"},
+            "oauth": {
+                "authorize_endpoint": "https://auth.atlassian.com/authorize",
+                "token_endpoint": "https://auth.atlassian.com/oauth/token",
+                # Public (PKCE) client by reference: the gateway serves a
+                # client ID metadata document at this URL (RFC 9728 CIMD —
+                # Atlassian's authorization server declares support and
+                # also offers DCR; the document path is the proven
+                # ElevenLabs shape, zero new mechanism). No
+                # client_secret, no DCR registration.
+                "client_id": cimd_document_url("atlassian"),
+                "dcr": False,
+                "scopes": (
+                    "read:me read:account offline_access email "
+                    "read:jira:agent-interface write:jira:agent-interface "
+                    "search:jira:agent-interface "
+                    "read:confluence:agent-interface "
+                    "write:confluence:agent-interface "
+                    "search:confluence:agent-interface "
+                    "read:jsm:agent-interface write:jsm:agent-interface "
+                    "read:bitbucket:agent-interface "
+                    "write:bitbucket:agent-interface "
+                    "read:projects:agent-interface write:projects:agent-interface"
+                ),
+                "auth_label": "Atlassian",
+                "resource": "https://mcp.atlassian.com/v2/mcp",
+            },
+        },
+        approved_by_admin=True,
+        enabled_global=True,
+    )
     db = SessionLocal()
     try:
         for spec in (happyfox, ebay, portainer, warden, proxmox, trmm, trmm_exec, clarity, bookstack,
@@ -2362,7 +2591,8 @@ def seed_mcp_templates():
                     spotify, mercury, ghost, b2,
                     invoiceninja,
                     homeassistant,
-                    elevenlabs):
+                    elevenlabs,
+                    x, zoho, atlassian):
             existing = db.query(MCPTemplate).filter(MCPTemplate.id == spec.id).first()
             if existing:
                 existing.name = spec.name
