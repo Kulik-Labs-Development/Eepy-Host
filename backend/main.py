@@ -2261,9 +2261,13 @@ def seed_mcp_templates():
         description=(
             "First-party MCP server hosted by ElevenLabs (api.elevenlabs.io) "
             "- not built or operated by Eepy; the gateway only brokers the "
-            "sign-in. Generate speech and music, create and design voices, "
-            "make images and videos, and manage flows and speech history in "
-            "your own ElevenLabs account. No sidecar to run and no API key "
+            "sign-in. Manage your ElevenLabs agents (ElevenAgents / ConvAI) "
+            "in your own account: configuration, branches and merges, "
+            "deployments, procedures, knowledge bases, tools, MCP servers "
+            "and secrets; the sign-in also requests the creative scopes "
+            "(speech, voices, images and video, flows, speech history) for "
+            "when the hosted server exposes those tools. No sidecar to run "
+            "and no API key "
             "to enter: users sign in to their own ElevenLabs account in the "
             "browser (OAuth authorization code + PKCE) using a client the "
             "Eepy gateway describes to ElevenLabs; tokens are stored "
@@ -2288,9 +2292,9 @@ def seed_mcp_templates():
                 "client_id": cimd_document_url("elevenlabs"),
                 "dcr": False,
                 "scopes": (
-                    "text_to_speech voice_generation "
-                    "image_video_generation flows speech_history_read "
-                    "user_read"
+                    "convai_read convai_write text_to_speech "
+                    "voice_generation image_video_generation flows "
+                    "speech_history_read user_read"
                 ),
                 "auth_label": "ElevenLabs",
                 "resource": "https://api.elevenlabs.io/v1/mcp",

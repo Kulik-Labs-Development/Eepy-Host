@@ -22,8 +22,8 @@ CANONICAL_BASE = "https://api.eepy.host"
 CIMD_URL = f"{CANONICAL_BASE}/api/mcp/oauth/cimd/{TEMPLATE_ID}"
 CANONICAL_REDIRECT = f"{CANONICAL_BASE}/api/mcp/oauth/callback"
 SCOPES = (
-    "text_to_speech voice_generation image_video_generation "
-    "flows speech_history_read user_read"
+    "convai_read convai_write text_to_speech voice_generation "
+    "image_video_generation flows speech_history_read user_read"
 )
 
 

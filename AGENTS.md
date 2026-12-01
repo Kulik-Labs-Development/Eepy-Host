@@ -364,9 +364,12 @@ docker container in production), short-lived and idle-reaped.
   (token_endpoint_auth_method "none" per the provider's metadata),
   code + refresh_token grants; the authorize URL carries
   resource=https://api.elevenlabs.io/v1/mcp (RFC 8707, the layer already
-  sends it). Scope v1 = text_to_speech voice_generation
-  image_video_generation flows speech_history_read user_read
-  (ads/convai/webhooks/dictionaries excluded, widenable later); the token
+  sends it). Scope v1 = convai_read convai_write
+  text_to_speech voice_generation image_video_generation flows
+  speech_history_read user_read (the live tools/list is the ConvAI agents
+  surface, so the convai scopes are required - the 11-30 E2E 403 "required
+  permissions: convai_read" proved it; ads/webhooks/dictionaries excluded,
+  widenable later); the token
   blob rides the standard access_token -> ELEVENLABS_ACCESS_TOKEN
   env_mapping + Bearer header (the Mercury/Cloudflare hosted shape) and
   refreshes via the existing refresh path. No test_tool: the connection
@@ -374,8 +377,9 @@ docker container in production), short-lived and idle-reaped.
   initialize). v1 = US region endpoints (region URLs exist for isolated
   data-residency workspaces — the per-user URL variant is the later
   HA-pattern extension). E2E gate = the user's first connect runs the real
-  consent round trip (code exchange + refresh not yet verified live at
-  build time).
+  consent round trip - E2E RAN 11-30: consent + token exchange verified
+  live, admin discovery returned 72 tools (all ConvAI agents_*), the first
+  tools/call 403'd on the missing convai scope (fixed same day, above).
  - The unified proxy (`/api/mcp/proxy/{template_id}/{tool_name}`) routes by
   template `runtime`: `mcp-server` → generic bridge (`api/mcp_bridge.py`),
   `native` → hardcoded `TEMPLATE_REGISTRY` (HappyFox reference path, kept for
