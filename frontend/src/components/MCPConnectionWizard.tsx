@@ -50,7 +50,7 @@ export default function MCPConnectionWizard({ templateId, templateName, schema, 
   const isBoolean = (key: string) => properties[key]?.type === 'boolean';
 
   // The schema-driven field list (shared by the plain form and the
-  // OAuth-with-fields flow, e.g. Microsoft 365's tenant client ID).
+  // OAuth-with-fields flow, e.g. a per-tenant client ID field).
   const renderFields = () => (
     <div className="space-y-4">
       {Object.entries(properties).map(([key, prop]) => (
@@ -190,8 +190,8 @@ export default function MCPConnectionWizard({ templateId, templateName, schema, 
       }
 
       if (authMode === 'oauth') {
-        // OAuth template with config fields (Microsoft 365's tenant
-        // client ID): the register saved them — now open the provider login.
+        // OAuth template with config fields: the register saved them,
+        // so just open the provider login now.
         await startOAuth();
         return;
       }

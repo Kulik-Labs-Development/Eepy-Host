@@ -380,6 +380,21 @@ docker container in production), short-lived and idle-reaped.
   consent round trip - E2E RAN 11-30: consent + token exchange verified
   live, admin discovery returned 72 tools (all ConvAI agents_*), the first
   tools/call 403'd on the missing convai scope (fixed same day, above).
+ - Outlook Personal + Outlook Business/School are Templates #18/#19, same
+  modular pattern from the integrations/outlook-mcp git submodule
+  (github.com/ryaker/outlook-mcp, m365-mcp, MIT) — ONE image
+  (eepy-host-outlook, node:22-alpine + pinned supergateway 3.4.3
+  stdio->streamable-HTTP adapter on :3000 /mcp, the Clarity pattern), TWO
+  template configs (the card is seed config, not a code path); hosted
+  per-user OAuth replaces the upstream's desktop auth (the entrypoint
+  materializes ~/.outlook-mcp-tokens.json from the injected token env, see
+  Dockerfile.outlook); /common v2.0 endpoints = personal+work union; ONE
+  Azure app registration (public PKCE, no secret) serves both cards, the
+  client ID rides OUTLOOK_MCP_CLIENT_ID stack env (the Uber mechanism —
+  rows seed unapproved/hidden until it deploys, flag rolls back on next
+  boot if removed); ~30 Graph tools upstream as-is (zero fork); Power
+  Automate tools error until a flow-credential leg exists (documented,
+  not patched). Test: backend/tests/test_mcp_outlook.py.
  - The unified proxy (`/api/mcp/proxy/{template_id}/{tool_name}`) routes by
   template `runtime`: `mcp-server` → generic bridge (`api/mcp_bridge.py`),
   `native` → hardcoded `TEMPLATE_REGISTRY` (HappyFox reference path, kept for
@@ -547,6 +562,11 @@ docker container in production), short-lived and idle-reaped.
 │   │                         #    Python/FastMCP server; mcp 1.x pinned upstream)
 │   ├── Dockerfile.invoiceninja # (node:20-alpine; npm ci + tsc build of the
 │   │                         #    submodule; streamable-HTTP on :8000 at /mcp)
+│   ├── Dockerfile.outlook    #   (node:22-alpine; npm ci of the submodule;
+│   │                         #    wraps the stdio-only upstream with the
+│   │                         #    pinned supergateway stdio->streamable-HTTP
+│   │                         #    adapter on :3000 - ONE image, both
+│   │                         #    Outlook templates)
 │   ├── happyfox-mcp/         # GIT SUBMODULE → Glitch3dPenguin/happyfox-mcp
 │   ├── ebay-mcp/             # GIT SUBMODULE → YosefHayim/ebay-mcp
 │   ├── portainer-mcp/        # GIT SUBMODULE → portainer/portainer-mcp
@@ -557,7 +577,8 @@ docker container in production), short-lived and idle-reaped.
 │   ├── bookstack-mcp/        # GIT SUBMODULE → pnocera/bookstack-mcp-server
 │   ├── spotify-mcp/          # GIT SUBMODULE → marcelmarais/spotify-mcp-server
 │   ├── ghost-blog-mcp/       # GIT SUBMODULE → Glitch3dPenguin/ghost-blog-mcp
-│   └── invoiceninja-mcp/     # GIT SUBMODULE → Glitch3dPenguin/Invoice-Ninja-MCP
+│   ├── invoiceninja-mcp/     # GIT SUBMODULE → Glitch3dPenguin/Invoice-Ninja-MCP
+│   └── outlook-mcp/          # GIT SUBMODULE → ryaker/outlook-mcp (m365-mcp)
 └── assets/
 ```
 
@@ -1188,7 +1209,7 @@ proxies each `tools/call` to `POST /api/mcp/proxy/{template}/{tool}`):
   (a plain clone leaves the submodule dir empty until
   `git submodule update --init`).
 - **Two CI workflows, both on push to main:** `CI` (ruff+pytest, eslint+tsc —
-  no image builds) and   `Build and Push to GHCR`, which builds **fourteen**
+  no image builds) and   `Build and Push to GHCR`, which builds **fifteen**
   images: `eepy-host-backend`, `eepy-host-frontend`, `eepy-host-happyfox`
   (sidecar, built from the submodule via `integrations/Dockerfile.happyfox`),
   `eepy-host-ebay` (sidecar, via `integrations/Dockerfile.ebay`),
@@ -1210,13 +1231,16 @@ proxies each `tools/call` to `POST /api/mcp/proxy/{template}/{tool}`):
   and `eepy-host-invoiceninja` (sidecar, via
   `integrations/Dockerfile.invoiceninja` — built from the
   integrations/invoiceninja-mcp submodule)
+  and `eepy-host-outlook` (sidecar, via `integrations/Dockerfile.outlook`
+  - built from the integrations/outlook-mcp submodule; ONE image serves
+  BOTH the outlook_personal and outlook_business templates)
   — all sidecars built with the repo root as build context. So every push to
   main refreshes all deployed images.
   - **Seed roll-forward:** `seed_mcp_templates()` in `main.py` updates the
-  existing seeded rows' (all twenty-one seeded specs - happyfox, ebay,
-  portainer, warden, proxmox, trmm, trmm_exec, clarity, bookstack, cloudflare,
-  cloudflare_full, uber, ubereats, microsoft365, spotify, mercury, ghost, b2,
-  invoiceninja, homeassistant, elevenlabs) `runtime`,
+  existing seeded rows' (all twenty-two seeded specs - happyfox, ebay, portainer,
+  warden, proxmox, trmm, trmm_exec, clarity, bookstack, cloudflare,
+  cloudflare_full, uber, ubereats, outlook_personal, outlook_business,
+  spotify, mercury, ghost, b2, invoiceninja, homeassistant, elevenlabs) `runtime`,
   `runtime_config`, `config_schema`, `image_tag`, and approval flags on
   **every boot** (idempotent). That is how spec changes reach the live DB —
   pushing a backend change is enough; no manual DB edit needed.

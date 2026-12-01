@@ -34,3 +34,6 @@
 [submodule "integrations/invoiceninja-mcp"]
 	path = integrations/invoiceninja-mcp
 	url = https://github.com/Glitch3dPenguin/Invoice-Ninja-MCP.git
+[submodule "integrations/outlook-mcp"]
+	path = integrations/outlook-mcp
+	url = https://github.com/ryaker/outlook-mcp

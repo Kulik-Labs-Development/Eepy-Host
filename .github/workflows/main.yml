@@ -132,6 +132,22 @@ jobs:
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-clarity:latest
           labels: ${{ steps.meta.outputs.labels }}
 
+      - name: Build and push Outlook MCP sidecar image
+        # Built from the integrations/outlook-mcp submodule (upstream
+        # ryaker/outlook-mcp, m365-mcp) so the deployed sidecar always
+        # matches the exact upstream commit this repo pins. ONE image serves
+        # BOTH Outlook templates (personal + business/school) - the card is
+        # a per-template seed config, not a code path. The image wraps the
+        # stdio-only upstream with a pinned supergateway
+        # stdio->streamable-HTTP adapter (see Dockerfile.outlook).
+        uses: docker/build-push-action@v5
+        with:
+          context: ./
+          file: ./integrations/Dockerfile.outlook
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-outlook:latest
+          labels: ${{ steps.meta.outputs.labels }}
+
       - name: Build and push BookStack MCP sidecar image
         # Built from the integrations/bookstack-mcp submodule (upstream
         # pnocera/bookstack-mcp-server) so the deployed sidecar always
