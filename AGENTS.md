@@ -346,7 +346,7 @@ docker container in production), short-lived and idle-reaped.
   test = `test_connection` (read-only GET /api/v1/companies). Local-dev
   (subprocess) path: Node 18+ on PATH + one-time
   `npm ci && npm run build` in the submodule.
- - ElevenLabs is Template #17, the first **CIMD (client ID metadata
+ - ElevenLabs Agents MCP Support (card name per Max 12-01; template id elevenlabs) is Template #17, the first **CIMD (client ID metadata
   document)** hosted OAuth integration: ElevenLabs' own hosted remote MCP
   (api.elevenlabs.io, streamable HTTP at /v1/mcp) — no sidecar, no
   submodule, no upstream repo (the docs page is the repo_url). The
@@ -1213,8 +1213,10 @@ proxies each `tools/call` to `POST /api/mcp/proxy/{template}/{tool}`):
   — all sidecars built with the repo root as build context. So every push to
   main refreshes all deployed images.
   - **Seed roll-forward:** `seed_mcp_templates()` in `main.py` updates the
-  existing seeded rows' (HappyFox, eBay, Portainer, Warden, Proxmox, Tactical
-  RMM read-only + command, Clarity, BookStack, Spotify, Ghost Blog) `runtime`,
+  existing seeded rows' (all twenty-one seeded specs - happyfox, ebay,
+  portainer, warden, proxmox, trmm, trmm_exec, clarity, bookstack, cloudflare,
+  cloudflare_full, uber, ubereats, microsoft365, spotify, mercury, ghost, b2,
+  invoiceninja, homeassistant, elevenlabs) `runtime`,
   `runtime_config`, `config_schema`, `image_tag`, and approval flags on
   **every boot** (idempotent). That is how spec changes reach the live DB —
   pushing a backend change is enough; no manual DB edit needed.

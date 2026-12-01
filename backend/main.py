@@ -2256,21 +2256,26 @@ def seed_mcp_templates():
 
     elevenlabs = MCPTemplate(
         id="elevenlabs",
-        name="ElevenLabs (First Party)",
+        name="ElevenLabs Agents MCP Support",
         repo_url="https://elevenlabs.io/docs/eleven-api/resources/mcp-server",
         description=(
-            "First-party MCP server hosted by ElevenLabs (api.elevenlabs.io) "
-            "- not built or operated by Eepy; the gateway only brokers the "
-            "sign-in. Manage your ElevenLabs agents (ElevenAgents / ConvAI) "
-            "in your own account: configuration, branches and merges, "
-            "deployments, procedures, knowledge bases, tools, MCP servers "
-            "and secrets; the sign-in also requests the creative scopes "
-            "(speech, voices, images and video, flows, speech history) for "
-            "when the hosted server exposes those tools. No sidecar to run "
-            "and no API key "
-            "to enter: users sign in to their own ElevenLabs account in the "
-            "browser (OAuth authorization code + PKCE) using a client the "
-            "Eepy gateway describes to ElevenLabs; tokens are stored "
+            "Hosted MCP server for ElevenLabs' agent platform (ConvAI / "
+            "ElevenAgents) at api.elevenlabs.io: build and manage AI voice "
+            "agents on ElevenLabs' platform from any MCP client - agent "
+            "configuration, knowledge bases, tools, procedures, "
+            "conversations, deployments, branches and merges. The agents "
+            "are hosted and run by ElevenLabs; this connection manages "
+            "them remotely, it does not run them locally. The live "
+            "surface is the agents platform (72 tools): the classic "
+            "ElevenLabs voice API (text-to-speech, voice cloning, usage) "
+            "is a different ElevenLabs product and is not part of this "
+            "server, although the sign-in also requests those creative "
+            "scopes for when the hosted server exposes them. Hosted by "
+            "ElevenLabs, not built or operated by Eepy - the gateway "
+            "only brokers the sign-in. No sidecar to run and no API key "
+            "to enter: users sign in to their own ElevenLabs account in "
+            "the browser (OAuth authorization code + PKCE) using a client "
+            "the Eepy gateway describes to ElevenLabs; tokens are stored "
             "encrypted and refreshed automatically. v1 uses the US region "
             "endpoints."
         ),
