@@ -214,6 +214,22 @@ jobs:
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-invoiceninja:latest
           labels: ${{ steps.meta.outputs.labels }}
 
+      - name: Build and push Immich MCP sidecar image
+        # Built from the integrations/immich-mcp submodule (upstream
+        # barryw/ImmichMCP, pinned at 9f5bc39 = v3.3.5) so the deployed
+        # sidecar always matches the exact upstream commit this repo
+        # pins. The upstream is .NET 10 with a native streamable-HTTP
+        # MCP endpoint on :5000 - no stdio->HTTP adapter leg (the
+        # Dockerfile is the upstream's own, re-based onto the repo-root
+        # build context; see Dockerfile.immich).
+        uses: docker/build-push-action@v5
+        with:
+          context: ./
+          file: ./integrations/Dockerfile.immich
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-immich:latest
+          labels: ${{ steps.meta.outputs.labels }}
+
       - name: Build and push Frontend image
         # The public analytics ids (GA4 + Clarity) are baked into the client
         # bundle as build args from repo secrets; unset = no analytics tags.

@@ -7,7 +7,9 @@ client_id_field / dcr / CIMD). X's client_id is per-user
 (client_id_field: X keeps ONE live OAuth grant per (app, user), so a
 shared admin app is impossible); Atlassian's is the gateway-served CIMD
 document URL (the ElevenLabs shape); Zoho is a per-user full-endpoint
-URL with no oauth section (the console-issued URL embeds the API key).
+URL + per-user OAuth discovery (the user's URL host serves its own
+authorization server metadata; the client is a per-user DCR stored in
+the credentials blob).
 No network calls in these tests: the seed shape is read from the test
 DB, the CIMD document is served by THIS gateway, and the authorize URL
 is built locally with the SSRF guard monkeypatched (the authorize
@@ -46,6 +48,16 @@ ATLASSIAN_SCOPES = (
     "read:projects:agent-interface write:projects:agent-interface"
 )
 
+ZOHO_USER_URL = "https://user-host.example/mcp/deadbeefcafe/message"
+ZOHO_ISSUER = "https://user-host.example"
+ZOHO_AS_META = {
+    "issuer": ZOHO_ISSUER,
+    "authorization_endpoint": "https://auth.example/oauth",
+    "token_endpoint": "https://auth.example/token",
+    "registration_endpoint": "https://auth.example/register",
+    "code_challenge_methods_supported": ["S256"],
+}
+
 
 def _template(tid):
     from database import SessionLocal
@@ -70,6 +82,48 @@ def _x_guard(monkeypatch):
 
     monkeypatch.setattr(mcp_oauth, "assert_public_upstream", guard)
     mcp_oauth._guarded_endpoints.clear()
+
+
+def _zoho_guard(monkeypatch):
+    def guard(url):
+        if not str(url).lower().startswith("https://"):
+            raise HTTPException(status_code=400, detail="Upstream host must use https.")
+
+    monkeypatch.setattr(mcp_oauth, "assert_public_upstream", guard)
+    mcp_oauth._guarded_endpoints.clear()
+
+
+class _ZohoFakeResponse:
+    def __init__(self, status_code, payload):
+        self.status_code = status_code
+        self._payload = payload
+
+    def json(self):
+        return self._payload
+
+
+class _ZohoFakeClient:
+    """Stands in for httpx.Client in mcp_oauth: GET = the per-user AS
+    metadata, POST = a successful per-user DCR. Records POST targets."""
+
+    posts = []
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def get(self, url, **kwargs):
+        return _ZohoFakeResponse(200, ZOHO_AS_META)
+
+    def post(self, url, **kwargs):
+        _ZohoFakeClient.posts.append(url)
+        return _ZohoFakeResponse(
+            201, {"client_id": "test-zoho-dcr-client", "client_id_issued_at": 0})
 
 
 def test_all_three_seeded(client):
@@ -142,15 +196,30 @@ def test_zoho_shape(client):
     assert t.runtime == "mcp-server"
     assert t.image_tag is None, "url templates have no sidecar image"
     rc = t.runtime_config
-    # The console-issued URL is the full endpoint (its own path + the
-    # embedded API key): explicit "" = no /mcp suffix.
+    # The console-issued URL is the full endpoint: explicit "" = no
+    # /mcp suffix.
     assert rc["url"] == "{{ZOHO_MCP_URL}}"
     assert rc["endpoint"] == ""
-    # Identity pass-through: without the env_mapping the user's URL would
-    # never reach the sidecar env (map_env drops unmapped fields).
-    assert rc["env_mapping"] == {"ZOHO_MCP_URL": "ZOHO_MCP_URL"}
-    assert "headers" not in rc, "the key rides in the URL itself"
-    assert "oauth" not in rc, "URL+key auth until the on-demand probe settles it"
+    # The URL (its host names the per-user authorization server) and the
+    # OAuth access token (Bearer header) pass through env_mapping.
+    assert rc["env_mapping"] == {
+        "ZOHO_MCP_URL": "ZOHO_MCP_URL",
+        "access_token": "ZOHO_ACCESS_TOKEN",
+    }
+    assert rc["headers"] == {"Authorization": "Bearer {{ZOHO_ACCESS_TOKEN}}"}
+    # Per-user authorization server: endpoints discovered from the
+    # user's URL host; the client is a per-user DCR (state in the
+    # credentials blob). No scopes - Zoho's consent screen presents the
+    # server's configured permissions.
+    oauth = rc["oauth"]
+    assert oauth["discovery_field"] == "ZOHO_MCP_URL"
+    assert oauth["dcr"] == "per_user"
+    assert oauth["auth_label"] == "Zoho"
+    assert "authorize_endpoint" not in oauth
+    assert "token_endpoint" not in oauth
+    assert "client_id" not in oauth
+    assert "client_id_field" not in oauth
+    assert "scopes" not in oauth
     assert "image" not in rc and "command" not in rc
     schema = t.config_schema
     assert schema["required"] == ["ZOHO_MCP_URL"]
@@ -192,6 +261,91 @@ def test_zoho_url_instance_no_suffix(client, monkeypatch):
     assert User is not None  # (import parity with the url-bridge tests)
 
 
+def test_zoho_complete_config_requires_stored_url(client):
+    # No stored config row for this user in the test DB: the per-user
+    # URL names the authorization server, so a missing value must fail
+    # loudly with the field named (no network).
+    t = _template("zoho")
+    with pytest.raises(mcp_oauth.OAuthError) as exc:
+        mcp_oauth.complete_config_for_user(t, 999999)
+    assert "ZOHO_MCP_URL" in str(exc.value)
+
+
+def test_zoho_discovery_and_dcr_resolve_config(client, monkeypatch):
+    _zoho_guard(monkeypatch)
+    monkeypatch.setattr(
+        mcp_oauth, "_user_creds",
+        lambda user_id, tid: {"ZOHO_MCP_URL": ZOHO_USER_URL})
+    _ZohoFakeClient.posts = []
+    monkeypatch.setattr(mcp_oauth.httpx, "Client", _ZohoFakeClient)
+    stored = []
+    monkeypatch.setattr(mcp_oauth, "store_tokens",
+                        lambda uid, tpl, creds: stored.append(dict(creds)))
+    t = _template("zoho")
+    cfg = mcp_oauth.complete_config_for_user(t, 999999)
+    assert cfg["authorize_endpoint"] == "https://auth.example/oauth"
+    assert cfg["token_endpoint"] == "https://auth.example/token"
+    assert cfg["client_id"] == "test-zoho-dcr-client"
+    assert cfg["resource"] == ZOHO_USER_URL
+    # One registration POST, to the discovered endpoint; the state keys
+    # are stored in the user's credentials blob (merged by store_tokens).
+    assert _ZohoFakeClient.posts == ["https://auth.example/register"]
+    assert stored == [{"zoho_dcr_client_id": "test-zoho-dcr-client",
+                       "zoho_dcr_issuer": ZOHO_ISSUER}]
+
+
+def test_zoho_dcr_reuse_on_matching_issuer(client, monkeypatch):
+    # Stored per-user client + matching issuer = reuse, zero
+    # registration calls (the DCR state lives in the credentials blob).
+    _zoho_guard(monkeypatch)
+    monkeypatch.setattr(
+        mcp_oauth, "_user_creds",
+        lambda user_id, tid: {
+            "ZOHO_MCP_URL": ZOHO_USER_URL,
+            "zoho_dcr_client_id": "stored-zoho-client",
+            "zoho_dcr_issuer": ZOHO_ISSUER,
+        })
+    _ZohoFakeClient.posts = []
+    monkeypatch.setattr(mcp_oauth.httpx, "Client", _ZohoFakeClient)
+    t = _template("zoho")
+    cfg = mcp_oauth.complete_config_for_user(t, 999999)
+    assert cfg["client_id"] == "stored-zoho-client"
+    assert _ZohoFakeClient.posts == []
+
+
+def test_zoho_authorize_url_resolves_user_host(client, monkeypatch):
+    _zoho_guard(monkeypatch)
+    monkeypatch.setattr(
+        mcp_oauth, "_user_creds",
+        lambda user_id, tid: {
+            "ZOHO_MCP_URL": ZOHO_USER_URL,
+            "zoho_dcr_client_id": "stored-zoho-client",
+            "zoho_dcr_issuer": ZOHO_ISSUER,
+        })
+    _ZohoFakeClient.posts = []
+    monkeypatch.setattr(mcp_oauth.httpx, "Client", _ZohoFakeClient)
+    t = _template("zoho")
+    url = mcp_oauth.build_authorize_url(t, 999999, mcp_oauth.oauth_base_url())
+    parsed = urlparse(url)
+    # The discovered per-user endpoints, not any static seed value.
+    assert parsed.scheme == "https"
+    assert parsed.netloc == "auth.example"
+    assert parsed.path == "/oauth"
+    q = parse_qs(parsed.query)
+    assert q["client_id"] == ["stored-zoho-client"]
+    # canonical base (oauth_base_url), not the test request base
+    assert q["redirect_uri"] == [CANONICAL_REDIRECT]
+    # No scopes requested: Zoho's consent screen presents the server's
+    # configured permissions.
+    assert "scope" not in q
+    # The resource indicator is the user's full URL (RFC 8707).
+    assert q["resource"] == [ZOHO_USER_URL]
+    assert q["response_type"] == ["code"]
+    assert q["code_challenge_method"] == ["S256"]
+    assert q["code_challenge"]
+    assert q["state"]
+
+
 def test_atlassian_shape(client):
     t = _template("atlassian")
     assert t.runtime == "mcp-server"
@@ -230,7 +384,8 @@ def test_atlassian_cimd_document(client):
 
 
 def test_cimd_rejects_non_cimd_templates(client):
-    # x is client_id_field (no document) and zoho has no oauth section:
+    # x is client_id_field (no document) and zoho is per-user discovery
+    # (its client comes from a per-user DCR, not a served document):
     # neither serves a client metadata document.
     assert client.get("/api/mcp/oauth/cimd/x").status_code == 404
     assert client.get("/api/mcp/oauth/cimd/zoho").status_code == 404

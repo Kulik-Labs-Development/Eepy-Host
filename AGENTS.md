@@ -388,11 +388,16 @@ docker container in production), short-lived and idle-reaped.
   template configs (the card is seed config, not a code path); hosted
   per-user OAuth replaces the upstream's desktop auth (the entrypoint
   materializes ~/.outlook-mcp-tokens.json from the injected token env, see
-  Dockerfile.outlook); /common v2.0 endpoints = personal+work union; ONE
-  Azure app registration (public PKCE, no secret) serves both cards, the
-  client ID rides OUTLOOK_MCP_CLIENT_ID stack env (the Uber mechanism —
-  rows seed unapproved/hidden until it deploys, flag rolls back on next
-  boot if removed); ~30 Graph tools upstream as-is (zero fork); Power
+  Dockerfile.outlook); /common v2.0 endpoints = personal+work union; the
+  client_id is PER USER (client_id_field AZURE_CLIENT_ID, the X/Spotify
+  shape): each user registers a FREE public-PKCE app in their own
+  Microsoft account (personal, or work/school - restricted tenants need a
+  one-time IT-admin app creation) with the Eepy callback as redirect URI
+  and pastes the Application (client) ID into the card (this is a public
+  open source repo, so nothing platform-side is baked in - no stack env);
+  the ID also rides the identity env_mapping into the sidecar env as
+  MS_CLIENT_ID (the upstream refresh path); ~30 Graph tools upstream
+  as-is (zero fork); Power
   Automate tools error until a flow-credential leg exists (documented,
   not patched). Test: backend/tests/test_mcp_outlook.py.
  - X (Twitter) is Template #20, the first of the shared hosted remote-MCP
@@ -407,18 +412,25 @@ docker container in production), short-lived and idle-reaped.
   offline.access; the developer.* portal-management scopes are
   deliberately out (the ?read_only=true upstream variant and the zero-auth
   X Docs MCP at docs.x.com/mcp are follow-up card ideas).
- - Zoho MCP is Template #21, the per-user full-endpoint variant of the
-  class: the user creates their own free server in the Zoho MCP console
-  (unlimited servers, all data centres) and pastes the console-issued MCP
-  URL (ZOHO_MCP_URL, type password — the URL embeds the API key, treat it
-  like a password, regenerate there to rotate). Seed endpoint = the
-  explicit "" (no /mcp suffix — the bridge's empty-endpoint handling);
-  the identity env_mapping passes the per-user URL into the sidecar env
-  (the HA shape); no headers (the key rides in the URL). No oauth section
-  yet: Zoho's "Authorization on Demand" first-connect behavior is settled
-  by Max's live probe (create a server, paste the URL, connect) — if it
-  needs OAuth, the section lands in a follow-up commit over the same
-  mechanism.
+ - Zoho MCP is Template #21, the per-user full-endpoint + per-user
+  authorization-server variant of the class: the user creates their own
+  free server in the Zoho MCP console (unlimited servers, all data
+  centres) and pastes the console-issued MCP URL (ZOHO_MCP_URL, type
+  password — it identifies the server, treat it like a password,
+  regenerate there to rotate). Seed endpoint = the explicit "" (no /mcp
+  suffix — the bridge's empty-endpoint handling). Live probes 12-01
+  (sanctioned, Max's own test deployment): the URL 401s with RFC 9728
+  resource_metadata whose authorization_servers is the USER'S OWN HOST,
+  so the oauth section uses discovery_field = ZOHO_MCP_URL (the
+  authorize/token/registration endpoints come from that host's RFC 8414
+  metadata, fetched per user at connect/refresh) + dcr = "per_user"
+  (an RFC 7591 public client per user — distinct from Mercury's boot-time
+  dcr: true; its state, zoho_dcr_client_id / zoho_dcr_issuer, lives in
+  the user's credentials blob: issuer match = reuse, mismatch =
+  re-register, which self-heals a rotated URL). The Bearer access token
+  rides headers (the X shape; env_mapping access_token =
+  ZOHO_ACCESS_TOKEN); no scopes — Zoho's consent screen presents the
+  server's configured permissions.
  - Atlassian (Jira/Confluence/Bitbucket) is Template #22, the CIMD
   variant of the class: Atlassian's official cloud-hosted remote MCP
   (mcp.atlassian.com, the recommended v2 gateway at /v2/mcp?tools=all).
@@ -436,6 +448,29 @@ docker container in production), short-lived and idle-reaped.
   API-token auth variant (email + API token) is the follow-up card idea
   for orgs that block OAuth. Tests for all three:
   backend/tests/test_mcp_remote_mcp.py.
+ - Immich is Template #23 and, unlike the remote-MCP class above, a real
+  image sidecar: self-hosted photo management (barryw/ImmichMCP, pinned
+  submodule integrations/immich-mcp @ 9f5bc39 = v3.3.5). The upstream is
+  .NET 10 and serves its OWN streamable-HTTP endpoint, so there is no
+  stdio->HTTP adapter leg (unlike the outlook/happyfox/clarity supergateway
+  class): integrations/Dockerfile.immich (repo-root context, the csproj
+  restore is NuGet-only so a single restore stage is safe, aspnet:10.0 +
+  curl, HEALTHCHECK on /health) builds it as
+  ghcr.io/kulik-labs-development/eepy-host-immich and the bridge dials it
+  on :5000/mcp over the sidecar network. The /mcp endpoint has NO
+  server-side auth (source-verified), so the seed carries no
+  generated_secrets/headers (the eBay/Spotify posture): the isolation is
+  the user's own IMMICH_BASE_URL + IMMICH_API_KEY, env_mapping is 1:1, and
+  the sidecar is keyed per (user, credentials) and idle-reaped.
+  runtime_config port/endpoint match the upstream's listen (5000, /mcp);
+  static env pins ASPNETCORE_URLS + MCP_PORT. 49 tools (assets/albums/
+  people/tags/shared links/activities + smart/metadata/OCR/explore search);
+  test_tool = immich_ping. Reachability caveat in the card description: the
+  Eepy host must be able to reach the user's Immich server, so a LAN-only
+  instance is only usable from a deployment that can route to it. App
+  icons for x / zoho / atlassian / immich landed in this push
+  (frontend/public/app-icons/ + APP_ICONS in frontend/lib/mcp.ts). Tests:
+  backend/tests/test_mcp_immich.py.
  - The unified proxy (`/api/mcp/proxy/{template_id}/{tool_name}`) routes by
   template `runtime`: `mcp-server` → generic bridge (`api/mcp_bridge.py`),
   `native` → hardcoded `TEMPLATE_REGISTRY` (HappyFox reference path, kept for

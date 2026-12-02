@@ -42,6 +42,10 @@ export const APP_ICONS: Record<string, string> = {
   b2: '/app-icons/b2.png',
   invoiceninja: '/app-icons/invoiceninja.png',
   elevenlabs: '/app-icons/elevenlabs.png',
+  x: '/app-icons/x.png',
+  zoho: '/app-icons/zoho.png',
+  atlassian: '/app-icons/atlassian.png',
+  immich: '/app-icons/immich.png',
 };
 
 export function templateIcon(templateId: string): string | null {

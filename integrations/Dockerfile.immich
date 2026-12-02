@@ -1,0 +1,42 @@
+# Immich MCP sidecar image (Template #23).
+#
+# Built from the integrations/immich-mcp submodule (upstream barryw/ImmichMCP,
+# pinned at 9f5bc39 = v3.3.5) so the deployed sidecar always matches the
+# exact upstream commit this repo pins. The upstream is .NET 10 and serves
+# its own streamable-HTTP MCP endpoint on :5000 (/mcp + /upload/{sessionId}
+# + /health) - no stdio->HTTP adapter leg is needed (unlike the
+# outlook / happyfox / clarity class). The Dockerfile is the upstream's own,
+# re-based onto this repo's root build context (the upstream expects its own
+# checkout root, so every COPY is prefixed with integrations/immich-mcp/).
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+
+# Copy project files
+COPY integrations/immich-mcp/ImmichMCP/ImmichMCP.csproj ImmichMCP/
+RUN dotnet restore ImmichMCP/ImmichMCP.csproj
+
+# Copy source and build
+COPY integrations/immich-mcp/ImmichMCP/ ImmichMCP/
+WORKDIR /src/ImmichMCP
+RUN dotnet publish -c Release -o /app/publish --no-restore
+
+# Runtime image
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+WORKDIR /app
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=build /app/publish .
+COPY integrations/immich-mcp/LICENSE ./LICENSE
+
+# Environment variables
+ENV ASPNETCORE_URLS=http://+:5000
+ENV MCP_PORT=5000
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+    CMD curl -f http://localhost:5000/health || exit 1
+
+EXPOSE 5000
+
+ENTRYPOINT ["dotnet", "ImmichMCP.dll"]

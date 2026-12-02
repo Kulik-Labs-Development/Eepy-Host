@@ -1896,21 +1896,22 @@ def seed_mcp_templates():
 
     # Outlook (personal + business/school) - the ryaker/outlook-mcp sidecar
     # (m365-mcp, MIT) pinned as a git submodule at integrations/outlook-mcp.
-    # ONE image, ONE Azure app registration, TWO template configs. The tool
+    # ONE image, TWO template configs, per-user app registration: the tool
     # layer is upstream as-is (~30 Graph tools: mail, calendar, folders,
     # rules, OneDrive, Power Automate); the auth leg is Eepy's hosted
-    # per-user OAuth (the Spotify shape, public PKCE client, /common
-    # endpoints = the personal + work union). The provider-issued client ID
-    # arrives via the OUTLOOK_MCP_CLIENT_ID stack env (the Uber mechanism):
-    # until it deploys the rows seed unapproved and stay hidden, and the
-    # flag rolls back on the next boot if it is removed. The sidecar
+    # per-user OAuth (public PKCE, /common endpoints = the personal + work
+    # union). This is a public open source repo, so nothing platform-side is
+    # baked in: each user registers a FREE app in their own Microsoft
+    # account (personal, or work/school where the tenant allows) with the
+    # Eepy callback as its redirect URI, and pastes the Application
+    # (client) ID into the card (stored encrypted per user). The client ID
+    # rides client_id_field (the X/Spotify shape) for the gateway flow and
+    # the identity env_mapping below into the sidecar env (MS_CLIENT_ID),
+    # so the upstream's own public-client refresh path keeps working. The
     # entrypoint materializes the upstream's ~/.outlook-mcp-tokens.json
-    # from the injected token env (see integrations/Dockerfile.outlook);
-    # the upstream's own refresh keeps working as a public client
-    # (MS_CLIENT_ID + MS_SCOPES ride the static env). Power Automate tools
-    # need a separate flow credential and report an error until that leg
-    # exists (documented, not patched).
-    outlook_client_id = os.getenv("OUTLOOK_MCP_CLIENT_ID", "").strip()
+    # from the injected token env (see integrations/Dockerfile.outlook).
+    # Power Automate tools need a separate flow credential and report an
+    # error until that leg exists (documented, not patched).
 
     def _outlook_oauth(label: str) -> dict:
         return {
@@ -1920,15 +1921,50 @@ def seed_mcp_templates():
             "token_endpoint": (
                 "https://login.microsoftonline.com/common/oauth2/v2.0/token"
             ),
-            # Public (PKCE) client, no client_secret. The client_id is
-            # admin-registered (our one Azure app registration), resolved
-            # from OUTLOOK_MCP_CLIENT_ID at boot - empty until it deploys.
-            "client_id": outlook_client_id,
+            # Public (PKCE) client, no client_secret. The client_id is PER
+            # USER (client_id_field): it comes from the user's stored
+            # AZURE_CLIENT_ID config field, not from runtime_config (a
+            # shared admin app would bake a platform identifier into a
+            # public repo, and restricted work/school tenants each need
+            # consent in their own directory anyway).
+            "client_id_field": "AZURE_CLIENT_ID",
+            "dcr": False,
             "scopes": (
                 "offline_access User.Read Mail.Read Mail.ReadWrite Mail.Send "
                 "Calendars.Read Calendars.ReadWrite Files.Read Files.ReadWrite"
             ),
             "auth_label": label,
+        }
+
+    def _azure_client_field() -> dict:
+        """The per-user AZURE_CLIENT_ID config field, shared by both
+        Outlook templates (the X/Spotify client_id_field shape)."""
+        return {
+            "type": "string",
+            "label": "Azure App Client ID",
+            "placeholder": "your app's client ID",
+            "help": (
+                "Azure portal (portal.azure.com), signed in with the account this "
+                "card connects: App registrations > New registration, name it "
+                "anything, Supported account types = Personal Microsoft accounts "
+                "and accounts in any organizational directory. Then under the app: "
+                "Authentication > Add a platform > Web, enter "
+                "https://api.eepy.host/api/mcp/oauth/callback, ADD. Copy the "
+                "Application (client) ID from the Overview page and paste it here. "
+                "Public client - no client secret. If your work or school tenant "
+                "blocks app registrations, ask your IT admin to create it once."
+            ),
+            "required": True,
+        }
+
+    def _outlook_config_schema() -> dict:
+        return {
+            "category": "Email / Productivity",
+            "type": "object",
+            "properties": {
+                "AZURE_CLIENT_ID": _azure_client_field(),
+            },
+            "required": ["AZURE_CLIENT_ID"],
         }
 
     def _outlook_runtime() -> dict:
@@ -1937,11 +1973,14 @@ def seed_mcp_templates():
             "command": ["node", "index.js"],
             "cwd": "integrations/outlook-mcp",
             "env": {
-                # The upstream's own refresh path (auth/token-storage.js)
-                # reads these if the injected token ever goes stale inside a
-                # long-lived sidecar; the gateway refresh is the primary
-                # path (sidecars idle-reap long before a 60-min token dies).
-                "MS_CLIENT_ID": outlook_client_id,
+                # Static sidecar env: the scopes are shared (not a
+                # credential). MS_CLIENT_ID is per-user, so it rides the
+                # env_mapping below (AZURE_CLIENT_ID -> MS_CLIENT_ID)
+                # instead - the upstream's own refresh path
+                # (auth/token-storage.js) reads it if the injected token
+                # ever goes stale inside a long-lived sidecar; the gateway
+                # refresh is the primary path (sidecars idle-reap long
+                # before a 60-min token dies).
                 "MS_SCOPES": (
                     "offline_access User.Read Mail.Read Mail.ReadWrite "
                     "Mail.Send Calendars.Read Calendars.ReadWrite Files.Read "
@@ -1952,6 +1991,9 @@ def seed_mcp_templates():
             "endpoint": "/mcp",
             "port": "3000",
             "env_mapping": {
+                # Identity mapping: the user's own app client ID reaches
+                # the sidecar env as MS_CLIENT_ID (the Spotify shape).
+                "AZURE_CLIENT_ID": "MS_CLIENT_ID",
                 "access_token": "OUTLOOK_ACCESS_TOKEN",
                 "refresh_token": "OUTLOOK_REFRESH_TOKEN",
                 "expires_at": "OUTLOOK_EXPIRES_AT",
@@ -1965,16 +2007,17 @@ def seed_mcp_templates():
         description=(
             "Read and manage your personal Outlook mail, calendar, folders, "
             "rules, and OneDrive through one hosted connection (the "
-            "ryaker/outlook-mcp tool set, ~30 tools). Sign in to your "
-            "personal Microsoft account in the browser (OAuth authorization "
-            "code + PKCE) - no IT admin, no app registration on your side; "
-            "tokens stay encrypted at rest and refresh automatically."
+            "ryaker/outlook-mcp tool set, ~30 tools). Bring a free app "
+            "registration from your own personal Microsoft account (portal "
+            "steps on the card, a few minutes), then sign in in the browser "
+            "(OAuth authorization code + PKCE) - no IT admin. Tokens stay "
+            "encrypted at rest and refresh automatically."
         ),
-        config_schema={},
+        config_schema=_outlook_config_schema(),
         image_tag="ghcr.io/kulik-labs-development/eepy-host-outlook",
         runtime="mcp-server",
         runtime_config={**_outlook_runtime(), "oauth": _outlook_oauth("Outlook Personal")},
-        approved_by_admin=bool(outlook_client_id),
+        approved_by_admin=True,
         enabled_global=True,
     )
 
@@ -1985,19 +2028,20 @@ def seed_mcp_templates():
         description=(
             "Read and manage your work or school Outlook mail, calendar, "
             "folders, rules, and OneDrive through one hosted connection (the "
-            "ryaker/outlook-mcp tool set, ~30 tools). Sign in with your work "
-            "or school account in the browser (OAuth authorization code + "
-            "PKCE). In permissive tenants this is fully self-serve; in "
-            "restricted tenants Microsoft requires a one-time admin consent "
-            "(the ceiling for any delegated Graph app). Power Automate tools "
-            "need a separate flow credential and report an error until that "
-            "leg exists."
+            "ryaker/outlook-mcp tool set, ~30 tools). Bring a free app "
+            "registration from your work or school Microsoft account (portal "
+            "steps on the card) and sign in in the browser (OAuth "
+            "authorization code + PKCE). In permissive tenants this is fully "
+            "self-serve; in restricted tenants your IT admin creates the app "
+            "once (the ceiling for any delegated Graph app), and users "
+            "self-serve from there. Power Automate tools need a separate "
+            "flow credential and report an error until that leg exists."
         ),
-        config_schema={},
+        config_schema=_outlook_config_schema(),
         image_tag="ghcr.io/kulik-labs-development/eepy-host-outlook",
         runtime="mcp-server",
         runtime_config={**_outlook_runtime(), "oauth": _outlook_oauth("Outlook Business/School")},
-        approved_by_admin=bool(outlook_client_id),
+        approved_by_admin=True,
         enabled_global=True,
     )
 
@@ -2439,23 +2483,28 @@ def seed_mcp_templates():
         enabled_global=True,
     )
 
-    # Zoho — Zoho's hosted MCP servers (mcp.zoho.com): the user creates
+    # Zoho - Zoho's hosted MCP servers (mcp.zoho.com): the user creates
     # their OWN free server in the Zoho MCP console (unlimited servers,
     # all data centres, no extra API limits), selects the tools (Zoho
     # Mail ~60 tools user+admin, other Zoho services, third-party
-    # servers can join), and the console issues a unique MCP URL with an
-    # embedded API key (regeneratable — treat it like a password). The
-    # URL is the FULL endpoint, so the seed endpoint is "" (no path
-    # suffix — the bridge's per-user {{ZOHO_MCP_URL}} resolution). The
-    # identity env_mapping is what passes the per-user URL into the
-    # sidecar env (map_env drops unmapped credential fields — the Home
-    # Assistant shape); no headers are needed: the key rides in the URL
-    # itself. Zoho's default "Authorization on Demand" means the first
-    # client connect may present Zoho's own authorization screen for the
-    # server's account; Max's first-connect probe settles whether the
-    # headless URL+key connect needs it (if it does, the oauth section
-    # lands in a follow-up commit — the mechanism is already generic).
-    # No sidecar, no upstream repo.
+    # servers can join), and the console issues a unique per-user MCP
+    # URL. The URL is the FULL endpoint, so the seed endpoint is "" (no
+    # path suffix - the bridge's per-user {{ZOHO_MCP_URL}} resolution).
+    # Live probes 12-01 (Max's own test deployment, sanctioned): an
+    # unauth POST to the URL 401s with RFC 9728 resource_metadata whose
+    # authorization_servers is the USER'S OWN HOST (a per-user
+    # authorization server, not a static Zoho domain), so the
+    # authorize/token/registration endpoints are DISCOVERED per user
+    # from that host's RFC 8414 metadata (oauth.discovery_field = the
+    # URL field) and the OAuth client comes from a per-user RFC 7591
+    # registration (oauth.dcr = "per_user"; its state -
+    # zoho_dcr_client_id / zoho_dcr_issuer - lives in the user's
+    # credentials blob: issuer match = reuse, mismatch = re-register,
+    # which self-heals a rotated URL). Public client, S256 PKCE, no
+    # client secret. The Bearer access token rides the per-request
+    # headers (the X shape); Zoho's consent screen presents its own
+    # permission checkboxes, so no scopes are requested. No sidecar, no
+    # upstream repo.
     zoho = MCPTemplate(
         id="zoho",
         name="Zoho MCP",
@@ -2468,10 +2517,12 @@ def seed_mcp_templates():
             "servers, whatever tools you added to the server. Free, "
             "unlimited servers, every Zoho data centre. Create a server "
             "in the Zoho MCP console, pick the tools, and paste the MCP "
-            "URL from the Connect panel — it embeds your API key, so "
-            "treat it like a password. Only this account can see it here "
-            "(per-user silo). No sidecar to run: Eepy dials your URL "
-            "directly."
+            "URL from the Connect panel — it identifies your server, so "
+            "treat it like a password. First connect signs you in to "
+            "Zoho (their authorization screen, once); after that Eepy "
+            "keeps the sign-in fresh automatically. Only this account "
+            "can see it here (per-user silo). No sidecar to run: Eepy "
+            "dials your URL directly."
         ),
         config_schema={
             "category": "Email / Productivity",
@@ -2483,10 +2534,10 @@ def seed_mcp_templates():
                     "placeholder": "https://mcp.zoho.com/...",
                     "help": (
                         "Zoho MCP console (mcp.zoho.com) > create your server (pick the tools) "
-                        "> Connect panel: the MCP URL shown there. It embeds your API key — "
-                        "treat it like a password (anyone with it can use this server) and "
-                        "regenerate it there to rotate. Leave blank when editing to keep the "
-                        "stored value."
+                        "> Connect panel: the MCP URL shown there. It identifies your server — "
+                        "treat it like a password and regenerate it there to rotate. After "
+                        "saving, sign in with the Zoho connect button (one-time "
+                        "authorization). Leave blank when editing to keep the stored value."
                     ),
                     "required": True,
                 },
@@ -2496,14 +2547,29 @@ def seed_mcp_templates():
         runtime="mcp-server",
         runtime_config={
             # Per-user endpoint: the console-issued URL is the full
-            # endpoint (its own path + embedded key). Explicit "" = no
-            # path suffix (the missing-key /mcp default does not apply).
+            # endpoint. Explicit "" = no path suffix (the missing-key
+            # /mcp default does not apply).
             "url": "{{ZOHO_MCP_URL}}",
             "endpoint": "",
-            # Identity pass-through: without an env_mapping the user's
-            # credential field never reaches the sidecar env, and the
-            # url placeholder would fail to resolve (the HA shape).
-            "env_mapping": {"ZOHO_MCP_URL": "ZOHO_MCP_URL"},
+            # The URL (its host names the per-user authorization server,
+            # discovered at connect time) and the OAuth access token
+            # (Bearer header) both pass through env_mapping.
+            "env_mapping": {
+                "ZOHO_MCP_URL": "ZOHO_MCP_URL",
+                "access_token": "ZOHO_ACCESS_TOKEN",
+            },
+            "headers": {"Authorization": "Bearer {{ZOHO_ACCESS_TOKEN}}"},
+            # Per-user authorization server (live probes 12-01): the
+            # authorize/token/registration endpoints are DISCOVERED from
+            # the host of the user's own URL (RFC 8414 metadata), and
+            # the client is a per-user RFC 7591 registration stored in
+            # the user's credentials blob. No scopes: Zoho's consent
+            # screen presents the server's configured permissions.
+            "oauth": {
+                "discovery_field": "ZOHO_MCP_URL",
+                "dcr": "per_user",
+                "auth_label": "Zoho",
+            },
         },
         approved_by_admin=True,
         enabled_global=True,
@@ -2584,6 +2650,137 @@ def seed_mcp_templates():
         approved_by_admin=True,
         enabled_global=True,
     )
+    # Immich (Template #23): self-hosted photo management (barryw/ImmichMCP,
+    # pinned submodule at 9f5bc39 = v3.3.5). The upstream is .NET 10 and
+    # serves its OWN streamable-HTTP MCP endpoint, so no stdio->HTTP
+    # adapter image leg is needed (unlike the outlook / happyfox / clarity
+    # class): the image runs the upstream's publish output directly
+    # (integrations/Dockerfile.immich) and the bridge dials it on the
+    # internal sidecar network.
+    #
+    # Transport: streamable-HTTP on :5000 at /mcp (plus /upload/{sessionId}
+    # for the upload tools and /health, which the image HEALTHCHECK
+    # probes). The endpoint has NO server-side auth (source-verified: no
+    # Authorization handling outside tests) - the isolation is the user's
+    # own IMMICH_API_KEY riding env, the same posture as eBay/Spotify.
+    #
+    #  - env_mapping: the user's stored credentials map 1:1 to the
+    #    upstream's required env (IMMICH_BASE_URL + IMMICH_API_KEY); the
+    #    sidecar is keyed per (user, exact credentials) and idle-reaped,
+    #    so its env identity IS the user's.
+    #  - Reachability: the sidecar must be able to reach the user's
+    #    Immich server (IMMICH_BASE_URL). A LAN-only instance is only
+    #    usable from an Eepy deployment on a network that can route to
+    #    it.
+    immich = MCPTemplate(
+        id="immich",
+        name="Immich",
+        repo_url="https://github.com/barryw/ImmichMCP",
+        description=(
+            "Manage your self-hosted Immich photo library across 49 tools: "
+            "albums (create, update, delete, add/remove assets, statistics), "
+            "assets (list, get, update, bulk update, delete, EXIF, download "
+            "original/thumbnail, upload), people (list, get, update, merge, "
+            "assets), tags (full CRUD plus asset assignment), shared links "
+            "(full CRUD), activities, and search (smart, metadata, OCR, "
+            "explore). Runs against YOUR Immich server with your own API "
+            "key; credentials stay encrypted at rest and are proxied through "
+            "the Eepy unified proxy. The Eepy host must be able to reach "
+            "your Immich server - a LAN-only instance is only usable from "
+            "an Eepy deployment that can route to it."
+        ),
+        config_schema={
+            "category": "Media / Photos",
+            "type": "object",
+            "properties": {
+                "IMMICH_BASE_URL": {
+                    "type": "string",
+                    "label": "Immich Server URL",
+                    "placeholder": "https://photos.example.com",
+                    "help": "Base URL of your Immich server (e.g. https://photos.example.com). The Eepy host must be able to reach this URL - a LAN-only instance only works from an Eepy deployment on the same network.",
+                    "required": True,
+                },
+                "IMMICH_API_KEY": {
+                    "type": "password",
+                    "label": "Immich API Key",
+                    "placeholder": "the API key from your Immich settings",
+                    "help": "Immich: Settings > API Keys. Create a key and paste it here (leave blank when editing to keep the current key).",
+                    "required": True,
+                },
+            },
+            "required": ["IMMICH_BASE_URL", "IMMICH_API_KEY"],
+        },
+        image_tag="ghcr.io/kulik-labs-development/eepy-host-immich",
+        runtime="mcp-server",
+        # Modular sidecar spec (same contract as the BookStack reference).
+        # The upstream is .NET 10 with a native streamable-HTTP MCP
+        # endpoint on :5000 - no stdio->HTTP adapter (unlike the outlook /
+        # happyfox / clarity class). The image builds the pinned submodule
+        # (integrations/Dockerfile.immich, the upstream's own Dockerfile
+        # re-based onto this repo's root build context) and runs
+        # `dotnet ImmichMCP.dll`.
+        runtime_config={
+            "image": "ghcr.io/kulik-labs-development/eepy-host-immich:latest",
+            "command": ["dotnet", "ImmichMCP.dll"],
+            "env": {
+                "ASPNETCORE_URLS": "http://+:5000",
+                "MCP_PORT": "5000",
+            },
+            "endpoint": "/mcp",
+            "port": "5000",
+            # Credentials ride env vars 1:1 (the upstream refuses to start
+            # without both). The MCP endpoint itself has no server-side
+            # auth (source-verified) - the per-user IMMICH_API_KEY is the
+            # isolation layer, so no generated_secrets/headers gate.
+            "env_mapping": {
+                "IMMICH_BASE_URL": "IMMICH_BASE_URL",
+                "IMMICH_API_KEY": "IMMICH_API_KEY",
+            },
+            # Read-only probe for POST /config/{id}/test: pings the
+            # Immich server through the sidecar, so a bad API key, wrong
+            # base URL, or unreachable instance fails the test loudly
+            # (the server throws -> isError MCP result, which the test
+            # route catches).
+            "test_tool": {"name": "immich_ping", "arguments": {}},
+            # The full tool set (49 tools at submodule 9f5bc39 = v3.3.5,
+            # verified from the submodule source). Admin discovery
+            # overwrites this with the authoritative tools/list.
+            "tool_names": [
+                "immich_ping", "immich_capabilities",
+                "immich_assets_list", "immich_assets_get",
+                "immich_assets_update", "immich_assets_bulk_update",
+                "immich_assets_delete", "immich_assets_exif",
+                "immich_assets_download_original",
+                "immich_assets_download_thumbnail",
+                "immich_assets_upload", "immich_assets_upload_init",
+                "immich_assets_upload_authorize",
+                "immich_assets_upload_from_path",
+                "immich_assets_upload_status",
+                "immich_assets_statistics",
+                "immich_albums_list", "immich_albums_get",
+                "immich_albums_create", "immich_albums_update",
+                "immich_albums_delete", "immich_albums_statistics",
+                "immich_albums_assets_add", "immich_albums_assets_remove",
+                "immich_people_list", "immich_people_get",
+                "immich_people_update", "immich_people_merge",
+                "immich_people_assets",
+                "immich_tags_list", "immich_tags_get",
+                "immich_tags_create", "immich_tags_update",
+                "immich_tags_delete", "immich_tags_assets_add",
+                "immich_tags_assets_remove",
+                "immich_shared_links_list", "immich_shared_links_get",
+                "immich_shared_links_create", "immich_shared_links_update",
+                "immich_shared_links_delete",
+                "immich_activities_list", "immich_activities_create",
+                "immich_activities_delete", "immich_activities_statistics",
+                "immich_search_smart", "immich_search_metadata",
+                "immich_search_ocr", "immich_search_explore",
+            ],
+        },
+        approved_by_admin=True,
+        enabled_global=True,
+    )
+
     db = SessionLocal()
     try:
         for spec in (happyfox, ebay, portainer, warden, proxmox, trmm, trmm_exec, clarity, bookstack,
@@ -2592,7 +2789,7 @@ def seed_mcp_templates():
                     invoiceninja,
                     homeassistant,
                     elevenlabs,
-                    x, zoho, atlassian):
+                    x, zoho, atlassian, immich):
             existing = db.query(MCPTemplate).filter(MCPTemplate.id == spec.id).first()
             if existing:
                 existing.name = spec.name

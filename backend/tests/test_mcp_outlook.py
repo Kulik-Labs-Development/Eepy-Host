@@ -1,17 +1,18 @@
 """Outlook (Templates #18/#19) - the hosted per-user OAuth sidecar class.
 
 ONE image (eepy-host-outlook, built from the integrations/outlook-mcp
-submodule) serves BOTH template configs; ONE Azure app registration
-(public PKCE client, /common endpoints) serves both sign-ins. The
-provider-issued client ID arrives via the OUTLOOK_MCP_CLIENT_ID stack
-env: until it deploys the rows seed UNAPPROVED (hidden from the library)
-with an empty static client_id, and the flag rolls back on the next boot
-if it is removed (the Uber mechanism). No network calls in these tests:
-the seed shape is read from the test DB and the authorize URL is built
-locally (the SSRF guard is monkeypatched; the authorize endpoint is
-never dialed by the backend - it is a browser redirect).
+submodule) serves BOTH template configs. The client_id is PER USER
+(client_id_field AZURE_CLIENT_ID, the X/Spotify shape): each end user
+registers a free public-PKCE app in their own Microsoft account (this is
+a public open source repo, so nothing platform-side is baked in) and
+pastes the Application (client) ID into the card. The gateway flow
+resolves it from the user's stored config; the identity env_mapping
+passes it to the sidecar as MS_CLIENT_ID (the upstream's own refresh
+path). No network calls in these tests: the seed shape is read from the
+test DB and the authorize URL is built locally (the SSRF guard is
+monkeypatched; the authorize endpoint is never dialed by the backend -
+it is a browser redirect).
 """
-import os
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -28,6 +29,7 @@ SCOPES = (
 )
 IMAGE = "ghcr.io/kulik-labs-development/eepy-host-outlook:latest"
 REPO_URL = "https://github.com/ryaker/outlook-mcp"
+AZURE_FIELD = "AZURE_CLIENT_ID"
 
 
 def _template(tid):
@@ -41,10 +43,6 @@ def _template(tid):
         return t
     finally:
         db.close()
-
-
-def _expected_client_id():
-    return os.getenv("OUTLOOK_MCP_CLIENT_ID", "").strip()
 
 
 def test_templates_seeded_and_m365_removed(client):
@@ -79,19 +77,30 @@ def _lenient_guard(monkeypatch):
     mcp_oauth._guarded_endpoints.clear()
 
 
+def test_complete_config_requires_stored_client_id(client):
+    # No stored config row for this user in the test DB: the per-user
+    # client_id field is the whole point of the card, so a missing value
+    # must fail loudly with the field named.
+    t = _template("outlook_personal")
+    with pytest.raises(mcp_oauth.OAuthError) as exc:
+        mcp_oauth.complete_config_for_user(t, 999999)
+    assert AZURE_FIELD in str(exc.value)
+
+
 def test_authorize_url_common_endpoints_pkce_and_canonical_redirect(client, monkeypatch):
     _lenient_guard(monkeypatch)
+    monkeypatch.setattr(
+        mcp_oauth, "_user_creds",
+        lambda user_id, tid: {AZURE_FIELD: "test-azure-client-id"})
     t = _template("outlook_personal")
-    # In-memory mutation only (no DB write): the seed carries an empty
-    # static client_id until OUTLOOK_MCP_CLIENT_ID deploys.
-    t.runtime_config["oauth"]["client_id"] = "test-client-id"
     url = mcp_oauth.build_authorize_url(t, 999999, mcp_oauth.oauth_base_url())
     parsed = urlparse(url)
     assert parsed.scheme == "https"
     assert parsed.netloc == "login.microsoftonline.com"
     assert parsed.path == "/common/oauth2/v2.0/authorize"
     q = parse_qs(parsed.query)
-    assert q["client_id"] == ["test-client-id"]
+    # the per-user field resolved into the query client_id
+    assert q["client_id"] == ["test-azure-client-id"]
     # canonical base (oauth_base_url), not the test request base
     assert q["redirect_uri"] == [CANONICAL_REDIRECT]
     assert q["scope"] == [SCOPES]
@@ -104,11 +113,21 @@ def test_authorize_url_common_endpoints_pkce_and_canonical_redirect(client, monk
 @pytest.mark.parametrize("tid", TEMPLATE_IDS)
 def test_seeded_template_shape(client, tid):
     t = _template(tid)
-    expected_client_id = _expected_client_id()
     assert t.runtime == "mcp-server"
     assert t.enabled_global
-    assert t.approved_by_admin == bool(expected_client_id)
-    assert t.config_schema == {}
+    # Per-user card: always approved (nothing platform-side to gate on).
+    assert t.approved_by_admin is True
+    # config_schema: the one per-user field, required, with the portal
+    # steps + our callback in the help text.
+    schema = t.config_schema
+    assert schema["category"] == "Email / Productivity"
+    assert schema["type"] == "object"
+    field = schema["properties"][AZURE_FIELD]
+    assert field["type"] == "string"
+    assert field["required"] is True
+    assert "Application (client) ID" in field["help"]
+    assert "api.eepy.host/api/mcp/oauth/callback" in field["help"]
+    assert schema["required"] == [AZURE_FIELD]
     # image_tag without the :latest suffix (the runtime_config image has it).
     assert t.image_tag == "ghcr.io/kulik-labs-development/eepy-host-outlook"
     assert t.repo_url == REPO_URL
@@ -119,14 +138,15 @@ def test_seeded_template_shape(client, tid):
     assert rc["endpoint"] == "/mcp"
     assert rc["port"] == "3000"
     assert rc["subprocess_env"] == {}
+    # Identity mapping: the per-user client ID reaches the sidecar env.
     assert rc["env_mapping"] == {
+        AZURE_FIELD: "MS_CLIENT_ID",
         "access_token": "OUTLOOK_ACCESS_TOKEN",
         "refresh_token": "OUTLOOK_REFRESH_TOKEN",
         "expires_at": "OUTLOOK_EXPIRES_AT",
     }
-    # Static sidecar env: the upstream's own public-client refresh path.
-    assert rc["env"]["MS_CLIENT_ID"] == expected_client_id
-    assert rc["env"]["MS_SCOPES"] == SCOPES
+    # Static sidecar env: the shared scopes only (no per-user values).
+    assert rc["env"] == {"MS_SCOPES": SCOPES}
     oauth = rc["oauth"]
     assert oauth["authorize_endpoint"] == (
         "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"
@@ -134,9 +154,9 @@ def test_seeded_template_shape(client, tid):
     assert oauth["token_endpoint"] == (
         "https://login.microsoftonline.com/common/oauth2/v2.0/token"
     )
-    assert oauth["client_id"] == expected_client_id
-    assert "client_id_field" not in oauth
-    assert "dcr" not in oauth
+    assert oauth["client_id_field"] == AZURE_FIELD
+    assert "client_id" not in oauth
+    assert oauth["dcr"] is False
     assert "client_secret" not in oauth
     assert oauth["scopes"] == SCOPES
     assert oauth["auth_label"] in ("Outlook Personal", "Outlook Business/School")

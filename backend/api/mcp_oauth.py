@@ -31,9 +31,14 @@ OAuth config lives in the template's ``runtime_config["oauth"]``:
       "client_secret":      "...",               # optional; omit for public (PKCE) clients
       "client_id_field":    "CLIENT_ID",         # optional; read the client_id from the
                                                  # user's stored config (per-tenant apps)
-      "dcr":                true,                # optional; the client_id comes from the
-                                                 # gateway's one-time RFC 7591 dynamic client
-                                                 # registration (mcp_client_registrations)
+      "discovery_field":    "MCP_URL",           # optional; per-user authorization
+                                                 # server: endpoints discovered from
+                                                 # the RFC 8414 metadata of the host
+                                                 # of the user's stored URL; with
+                                                 # "dcr": "per_user" the client comes
+                                                 # from a per-user RFC 7591
+                                                 # registration (state in the user's
+                                                 # credentials blob)
       "resource":           "https://mcp.example.com/mcp",  # optional; sent to the authorize
                                                  # endpoint (RFC 8707 resource indicator)
       "scopes":             "openid offline_access ...",
@@ -117,6 +122,11 @@ def oauth_config(template: MCPTemplate) -> dict[str, Any] | None:
     cfg = rc.get("oauth")
     if not isinstance(cfg, dict):
         return None
+    # Per-user discovery templates (Zoho) carry no static endpoints: the
+    # user's stored URL names the host whose RFC 8414 metadata supplies
+    # them at request time (see _discovery_config_for_user).
+    if str(cfg.get("discovery_field") or "").strip():
+        return cfg
     for key in ("authorize_endpoint", "token_endpoint"):
         if not str(cfg.get(key) or "").strip():
             return None
@@ -183,6 +193,126 @@ def cimd_document(template_id: str) -> dict[str, Any] | None:
         "code_challenge_methods": ["S256"],
         **({"scope": scopes} if scopes else {}),
     }
+
+
+# --- Per-user authorization server discovery (RFC 8414) + per-user DCR ---
+# Some hosted MCP servers (Zoho) run an authorization server that is
+# per-user: the host of the user's own stored MCP URL serves the
+# .well-known/oauth-authorization-server metadata (RFC 8414) and offers
+# RFC 7591 dynamic client registration. The seed therefore carries no
+# static endpoints and no shared client: the config is resolved per
+# user at request time, discovering the metadata from the stored URL's
+# host, then reusing the stored client when its issuer still matches
+# or registering a fresh public (PKCE, no secret) client. The DCR state
+# rides the user's own credentials blob, which also makes a rotated URL
+# self-heal on the next connect or refresh.
+def discover_authorization_server(url: str) -> dict[str, Any]:
+    """RFC 8414 metadata for the authorization server that owns this URL's
+    host: GET https://<host>/.well-known/oauth-authorization-server (https
+    only). Returns the metadata dict; raises OAuthError on any failure."""
+    from urllib.parse import urlparse
+
+    parsed = urlparse(str(url))
+    if parsed.scheme != "https" or not parsed.netloc:
+        raise OAuthError("This login needs an https MCP URL.")
+    meta_url = f"{parsed.scheme}://{parsed.netloc}/.well-known/oauth-authorization-server"
+    _guard_endpoint(meta_url)
+    try:
+        with httpx.Client(timeout=20) as client:
+            r = client.get(meta_url)
+    except httpx.HTTPError as exc:
+        raise OAuthError(
+            f"Could not reach the provider's authorization server ({exc.__class__.__name__})."
+        ) from exc
+    if r.status_code != 200:
+        raise OAuthError(f"Authorization server metadata lookup failed with HTTP {r.status_code}.")
+    try:
+        meta = r.json()
+    except Exception:
+        raise OAuthError("Authorization server metadata was not JSON.") from None
+    for key in ("authorization_endpoint", "token_endpoint"):
+        if not str(meta.get(key) or "").strip():
+            raise OAuthError(f"Authorization server metadata is missing {key}.")
+    return meta
+
+
+def _resolve_per_user_dcr(template: MCPTemplate, user_id: int,
+                          creds: dict[str, Any], as_meta: dict[str, Any]) -> str:
+    """The per-user RFC 7591 client for this authorization server: reuse
+    the one stored in the user's credentials blob when its issuer still
+    matches, otherwise register a fresh public client (no secret - PKCE)
+    and store the result in the same blob (store_tokens merges)."""
+    tid = template.id
+    issuer = str(as_meta.get("issuer") or "").strip()
+    client_id = str(creds.get(f"{tid}_dcr_client_id") or "").strip()
+    stored_issuer = str(creds.get(f"{tid}_dcr_issuer") or "").strip()
+    if client_id and stored_issuer == issuer:
+        return client_id
+    registration_endpoint = str(as_meta.get("registration_endpoint") or "").strip()
+    if not registration_endpoint:
+        raise OAuthError(
+            "This provider's authorization server offers no dynamic client "
+            "registration endpoint."
+        )
+    body = {
+        "client_name": "Eepy Host",
+        "redirect_uris": [default_redirect_uri(oauth_base_url())],
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "token_endpoint_auth_method": "none",
+    }
+    _guard_endpoint(registration_endpoint)
+    try:
+        with httpx.Client(timeout=20) as client:
+            r = client.post(registration_endpoint, json=body)
+    except httpx.HTTPError as exc:
+        raise OAuthError(
+            f"Could not reach the provider's client registration endpoint "
+            f"({exc.__class__.__name__})."
+        ) from exc
+    if r.status_code not in (200, 201):
+        raise OAuthError(f"Client registration failed with HTTP {r.status_code}.")
+    try:
+        data = r.json()
+    except Exception:
+        raise OAuthError("Client registration returned a non-JSON response.") from None
+    new_client_id = str(data.get("client_id") or "").strip()
+    if not new_client_id:
+        raise OAuthError("Client registration returned no client_id.")
+    store_tokens(user_id, template, {
+        f"{tid}_dcr_client_id": new_client_id,
+        f"{tid}_dcr_issuer": issuer,
+    })
+    return new_client_id
+
+
+def _discovery_config_for_user(template: MCPTemplate, user_id: int,
+                               cfg: dict[str, Any], discovery_field: str) -> dict[str, Any]:
+    """The OAuth config resolved for a per-user authorization server
+    (Zoho's Authorization-on-Demand shape): the user's stored URL names
+    the host, the endpoints come from its RFC 8414 metadata, the client
+    from a per-user DCR (state in the credentials blob). The resource
+    indicator (RFC 8707) is the user's full URL."""
+    creds = _user_creds(user_id, template.id)
+    url = str(creds.get(discovery_field) or "").strip()
+    if not url:
+        raise OAuthError(
+            f"This login needs the {discovery_field} value - connect with it "
+            "before signing in."
+        )
+    as_meta = discover_authorization_server(url)
+    resolved = {
+        **cfg,
+        "issuer": str(as_meta.get("issuer") or "").strip(),
+        "authorize_endpoint": str(as_meta["authorization_endpoint"]).strip(),
+        "token_endpoint": str(as_meta["token_endpoint"]).strip(),
+        "resource": url,
+    }
+    if str(cfg.get("dcr") or "") == "per_user":
+        resolved["client_id"] = _resolve_per_user_dcr(template, user_id, creds, as_meta)
+    else:
+        raise OAuthError("This login has no way to resolve its OAuth client.")
+    return resolved
 
 
 # Endpoints already SSRF-guarded this process (admin static config — the guard
@@ -274,12 +404,17 @@ def complete_config_for_user(template: MCPTemplate, user_id: int) -> dict[str, A
     ID into the named config field (``client_id_field``). DCR templates
     (Mercury) resolve it from the gateway's one-time dynamic client
     registration - a missing registration row raises the same 503-class
-    OAuthError (an operator message: check the gateway boot log). Otherwise
-    the admin-registered client_id stands. Raises OAuthError when the needed
-    client_id is absent."""
+    OAuthError (an operator message: check the gateway boot log). Per-user
+    discovery templates (discovery_field) resolve their
+    authorization server and client from the user's stored URL (see
+    _discovery_config_for_user). Otherwise the admin-registered client_id
+    stands. Raises OAuthError when the needed client_id is absent."""
     cfg = oauth_config(template)
     if not cfg:
         raise OAuthError("Template has no complete OAuth config.")
+    discovery_field = str(cfg.get("discovery_field") or "").strip()
+    if discovery_field:
+        return _discovery_config_for_user(template, user_id, cfg, discovery_field)
     if cfg.get("dcr"):
         # Gateway-registered client (one-time RFC 7591 DCR at boot): the
         # client_id lives in mcp_client_registrations, not in the template
@@ -594,20 +729,40 @@ async def ensure_fresh_token(user: User, template: MCPTemplate,
         if not refresh_token:
             raise HTTPException(status_code=409, detail=_refresh_detail(template))
         # Per-tenant templates take the client_id from the user's stored
-        # config (client_id_field) — resolve it from the fresh blob. DCR
+        # config (client_id_field) - resolve it from the fresh blob. DCR
         # templates (Mercury) take it from the gateway's one-time dynamic
-        # client registration; otherwise the admin-registered client_id
+        # client registration. Per-user discovery templates (Zoho) resolve
+        # their authorization server + client from the fresh blob's own
+        # URL: re-discovery is self-healing when the user's URL rotates
+        # (refresh is rare). Otherwise the admin-registered client_id
         # stands.
-        field = str(cfg.get("client_id_field") or "").strip()
-        if field:
-            client_id = str(current.get(field) or "").strip()
-        elif cfg.get("dcr"):
-            reg = resolve_dcr_client(template.id)
-            client_id = str((reg or {}).get("client_id") or "").strip()
-            if reg and reg.get("client_secret"):
-                cfg = {**cfg, "client_secret": reg["client_secret"]}
+        discovery_field = str(cfg.get("discovery_field") or "").strip()
+        if discovery_field:
+            url = str(current.get(discovery_field) or "").strip()
+            client_id = ""
+            if url:
+                try:
+                    as_meta = discover_authorization_server(url)
+                    cfg = {**cfg,
+                           "authorize_endpoint": as_meta["authorization_endpoint"],
+                           "token_endpoint": as_meta["token_endpoint"],
+                           "resource": url}
+                    if str(cfg.get("dcr") or "") == "per_user":
+                        client_id = _resolve_per_user_dcr(
+                            template, user.id, current, as_meta)
+                except OAuthError:
+                    client_id = ""
         else:
-            client_id = str(cfg.get("client_id") or "").strip()
+            field = str(cfg.get("client_id_field") or "").strip()
+            if field:
+                client_id = str(current.get(field) or "").strip()
+            elif cfg.get("dcr"):
+                reg = resolve_dcr_client(template.id)
+                client_id = str((reg or {}).get("client_id") or "").strip()
+                if reg and reg.get("client_secret"):
+                    cfg = {**cfg, "client_secret": reg["client_secret"]}
+            else:
+                client_id = str(cfg.get("client_id") or "").strip()
         if not client_id:
             raise HTTPException(status_code=409, detail=_refresh_detail(template))
         cfg = {**cfg, "client_id": client_id}
