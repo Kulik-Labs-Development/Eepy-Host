@@ -118,8 +118,11 @@ class _FakeAsyncClient:
         self._body = body
         self._headers = headers
 
-    async def get(self, url, headers=None, stream=False):
+    def build_request(self, method, url, headers=None, **kwargs):
         self._record(url, headers)
+        return {"method": method, "url": url, "headers": headers}
+
+    async def send(self, request, stream=False, **kwargs):
         return _FakeResponse(self._status, self._body, self._headers)
 
     async def aclose(self):

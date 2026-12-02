@@ -824,7 +824,8 @@ async def mcp_asset_download(token: str, db: Session = Depends(get_db)):
     target = f"{base_url}/api/assets/{payload['a']}/original"
     client = httpx.AsyncClient(timeout=30)  # NOT `async with` - body streams after return
     try:
-        r = await client.get(target, headers={"x-api-key": api_key}, stream=True)
+        req = client.build_request("GET", target, headers={"x-api-key": api_key})
+        r = await client.send(req, stream=True)
     except httpx.HTTPError:
         await client.aclose()
         raise HTTPException(status_code=502, detail="Upstream unreachable.") from None
