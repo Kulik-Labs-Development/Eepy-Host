@@ -1243,6 +1243,8 @@ proxies each `tools/call` to `POST /api/mcp/proxy/{template}/{tool}`):
     (NotImplementedError)"). Pass `loop="asyncio"` to every test uvicorn
     Config (see `test_http_sidecar_headers_reach_the_upstream_server`).
 
+7. **Supergateway's `--stdio` command must arrive as ONE argv word.** The CLI reads exactly the next token after `--stdio` (yargs), so a multi-word command must be a single argv element: exec-form `CMD ["supergateway", "--stdio", "node dist/index.js", ...]` (the Dockerfile.clarity pattern), or quoted in a shell-form entrypoint: `exec supergateway --stdio "node index.js" ...`. Unquoted in `sh -c` (the 12-02 Dockerfile.outlook bug), sh word-splits and supergateway spawns a bare `node` REPL that evaluates the JSON-RPC as a syntax error on its swallowed stderr and never answers → 60s bridge handshake timeout with ZERO container-log evidence. Verified 12-02 by in-container A/B (two words = 13-byte keepalive + silence; one word = full initialize round trip).
+
 ## Code Style Guidelines
 
 ### Backend (Python/FastAPI)
