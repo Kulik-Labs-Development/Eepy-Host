@@ -92,7 +92,7 @@ export default function MCPConnectionWizard({ templateId, templateName, schema, 
             )}
           </div>
           )}
-          {prop.help && <p className="text-xs text-ink-dim mt-1.5 font-body">{prop.help}</p>}
+          {prop.help && <p className="text-xs text-ink-dim mt-1.5 font-body whitespace-pre-line">{prop.help}</p>}
         </div>
       ))}
     </div>

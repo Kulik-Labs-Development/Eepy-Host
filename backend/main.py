@@ -1944,15 +1944,25 @@ def seed_mcp_templates():
             "label": "Azure App Client ID",
             "placeholder": "your app's client ID",
             "help": (
-                "Azure portal (portal.azure.com), signed in with the account this "
-                "card connects: App registrations > New registration, name it "
-                "anything, Supported account types = Personal Microsoft accounts "
-                "and accounts in any organizational directory. Then under the app: "
-                "Authentication > Add a platform > Web, enter "
-                "https://api.eepy.host/api/mcp/oauth/callback, ADD. Copy the "
-                "Application (client) ID from the Overview page and paste it here. "
-                "Public client - no client secret. If your work or school tenant "
-                "blocks app registrations, ask your IT admin to create it once."
+                "Step-by-step (about two minutes):\n"
+                "1. Open the Azure portal (portal.azure.com) signed in with the "
+                "account this card connects with.\n"
+                "2. Go to App registrations and click New registration.\n"
+                "3. Enter any name you like. Under Supported account types, "
+                "choose 'Personal Microsoft accounts and accounts in any "
+                "organizational directory' - this option is required: our login "
+                "uses the /common endpoint, and single-tenant apps are rejected "
+                "with AADSTS50194.\n"
+                "4. Click Register.\n"
+                "5. On your app's page open Authentication > Add a platform > "
+                "Web, enter https://api.eepy.host/api/mcp/oauth/callback, and "
+                "click Add.\n"
+                "6. Back on the Overview page, copy the Application (client) ID.\n"
+                "7. Paste that ID here. No client secret needed - it is a public "
+                "client.\n"
+                "If your work or school tenant blocks app registrations, have "
+                "your IT admin create the app once with these settings and hand "
+                "you the client ID."
             ),
             "required": True,
         }
