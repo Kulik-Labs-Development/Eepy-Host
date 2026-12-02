@@ -2979,7 +2979,7 @@ def seed_mcp_templates():
                     "label": "reMarkable Cloud Token",
                     "placeholder": "the token from --register CODE",
                     "help": (
-                        "One-time setup: generate a one-time code at my.remarkable.com/device/desktop/connect (in a browser), then run `uvx remarkable-mcp --register CODE` on the machine that runs the MCP server - it exchanges the code for a token and prints it. Paste that token here. The tablet is NOT involved (cloud transport talks to the reMarkable cloud API). SSH / USB / local-dir transports are an alternative - see the upstream README - but are NOT part of this default surface."
+                        "One-time setup: generate a one-time code at my.remarkable.com/device/desktop/connect (in a browser), then run `uvx remarkable-mcp --register CODE` on your own machine (not the tablet) - it exchanges the code for a token and prints it. Paste that token here. The tablet is NOT involved (cloud transport talks to the reMarkable cloud API). SSH / USB / local-dir transports are an alternative - see the upstream README - but are NOT part of this default surface."
                     ),
                     "required": True,
                 },
