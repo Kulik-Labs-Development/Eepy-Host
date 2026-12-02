@@ -47,6 +47,7 @@ export const APP_ICONS: Record<string, string> = {
   atlassian: '/app-icons/atlassian.png',
   immich: '/app-icons/immich.png',
   'google-analytics': '/app-icons/google-analytics.png',
+  remarkable: '/app-icons/remarkable.png',
 };
 
 export function templateIcon(templateId: string): string | null {
