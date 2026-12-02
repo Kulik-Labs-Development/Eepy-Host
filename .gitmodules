@@ -40,3 +40,6 @@
 [submodule "integrations/immich-mcp"]
 	path = integrations/immich-mcp
 	url = https://github.com/barryw/ImmichMCP
+[submodule "integrations/google-analytics-mcp"]
+	path = integrations/google-analytics-mcp
+	url = https://github.com/googleanalytics/google-analytics-mcp

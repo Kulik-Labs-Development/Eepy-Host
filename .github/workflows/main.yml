@@ -214,6 +214,20 @@ jobs:
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-invoiceninja:latest
           labels: ${{ steps.meta.outputs.labels }}
 
+      - name: Build and push Google Analytics MCP sidecar image
+        # Built from the integrations/google-analytics-mcp submodule (upstream
+        # googleanalytics/google-analytics-mcp, pinned at 5131882) so the
+        # deployed sidecar always matches the exact upstream commit this repo
+        # pins. The upstream is Python with a native stateless streamable-HTTP
+        # MCP endpoint on :8080 - no stdio->HTTP adapter leg.
+        uses: docker/build-push-action@v5
+        with:
+          context: ./
+          file: ./integrations/Dockerfile.google-analytics
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-google-analytics:latest
+          labels: ${{ steps.meta.outputs.labels }}
+
       - name: Build and push Immich MCP sidecar image
         # Built from the integrations/immich-mcp submodule (upstream
         # barryw/ImmichMCP, pinned at 9f5bc39 = v3.3.5) so the deployed

@@ -448,6 +448,47 @@ docker container in production), short-lived and idle-reaped.
   API-token auth variant (email + API token) is the follow-up card idea
   for orgs that block OAuth. Tests for all three:
   backend/tests/test_mcp_remote_mcp.py.
+ - Google Analytics is Template #24, a per-user OAuth image sidecar: the
+  googleanalytics/google-analytics-mcp server (pinned submodule
+  integrations/google-analytics-mcp @ 5131882), READ-ONLY (no --allow-write:
+  the analytics.edit write tools stay off). The upstream is Python with a
+  native stateless streamable-HTTP MCP endpoint (--transport http --stateless-http)
+  on :8080 at /mcp - no stdio->HTTP adapter leg (the Immich/B2 class);
+  integrations/Dockerfile.google-analytics builds the pinned submodule
+  (repo-root context, python:3.12-slim + non-root appuser uid 10001, exec-form
+  CMD starting the HTTP server on $PORT, default 8080) and the bridge dials
+  it over the sidecar network. NO platform-level Google credentials anywhere:
+  each end user registers a FREE public-PKCE web client in their own Google
+  Cloud project (GOOGLE_CLIENT_ID, client_id_field - the Outlook per-user
+  shape, the one config field) and pastes it on the card; the gateway flow
+  resolves the client_id per user, exchanges the code, and stores the tokens
+  (access_token + expiry) encrypted in the user's config blob. The upstream
+  requires a Google OAuth Bearer on EVERY tool request (it never falls back
+  to server-side ADC), so the access_token reaches the sidecar env as
+  ANALYTICS_ACCESS_TOKEN (access_token -> ANALYTICS_ACCESS_TOKEN env_mapping)
+  ONLY so the Bearer header template can resolve it into the per-request
+  Authorization header - the Cloudflare/Mercury shape (the upstream reads the
+  header, not the env var). oauth: authorize https://accounts.google.com/
+  o/oauth2/v2/auth + token https://oauth2.googleapis.com/token + the
+  https://www.googleapis.com/auth/analytics.readonly scope (read-only v1).
+  test_tool = get_account_summaries (tools/list does NOT 401 with no token -
+  the tool call does, so a bad token fails the dashboard test: missing token
+  -> isError "Missing OAuth access token...", fake token -> upstream 401 in
+  the tool result - both are caught by the connection-test route's isError /
+  401 heuristics).
+  CAVEAT (follow-up backend change, noted at the seed): build_authorize_url
+  has no access_type/prompt support, so Google only issues a refresh_token
+  when the authorize URL also carries access_type=offline + prompt=consent -
+  without those, v1 tokens are hour-lived and the gateway refresh path 409s;
+  reconnect covers it (users re-auth at most every hour).
+  App icon (frontend/public/app-icons/google-analytics.png, official PD
+  Wikimedia Commons brand mark - 512x512 RGBA) + the APP_ICONS entry in
+  frontend/lib/mcp.ts landed in this push. Tests:
+  backend/tests/test_mcp_google_analytics.py.
+  Local-dev (subprocess) path: not wired (image-only) - the docker backend is
+  the production path (the module's stdio/ADC path is upstream-local-dev only
+  and does not fit the multi-tenant contract; the seed's command is a
+  best-effort placeholder).
  - Immich is Template #23 and, unlike the remote-MCP class above, a real
   image sidecar: self-hosted photo management (barryw/ImmichMCP, pinned
   submodule integrations/immich-mcp @ 9f5bc39 = v3.3.5). The upstream is

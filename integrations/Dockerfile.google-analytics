@@ -1,0 +1,49 @@
+# Google Analytics MCP sidecar image (Template #24).
+#
+# SOURCE OF TRUTH: integrations/google-analytics-mcp (git submodule ->
+# github.com/googleanalytics/google-analytics-mcp, pinned at 5131882 = v1.1.0
+# + 5 commits). This Dockerfile only builds that code into an image; it is NOT
+# where the server code lives.
+#
+# Build context must be the REPO ROOT (CI sets context: ./), so the
+# integrations/google-analytics-mcp/ paths below resolve to exactly the
+# submodule commit this repo pins.
+#
+# Transport: the upstream server is native streamable-HTTP in stateless mode
+# (--transport http --stateless-http, no stdio->HTTP adapter needed - unlike
+# the outlook / happyfox / clarity class). It strictly requires a per-request
+# Google OAuth Bearer token on every tool request, which the Eepy hosted
+# per-user OAuth layer injects as the Authorization header (see
+# backend/main.py, the google-analytics seed + the Mercury/Cloudflare header
+# shape). Write tools stay disabled (no --allow-write flag -> the
+# ANALYTICS_MCP_ALLOW_WRITE env var is left unset; upstream is read-only
+# by default).
+#
+# Build notes:
+#  - Upstream is Python/FastMCP-class (mcp >=2.3,<3 - the 2.x line with the
+#    `mcp.server` low-level Server API); no mcp 1.x pin is needed here (the
+#    same posture as the trmm sidecar).
+#  - The upstream's own Dockerfile is python:3.12-slim, non-root appuser
+#    (uid 10001), ENTRYPOINT ["analytics-mcp"] with an exec-form CMD; we keep
+#    it with repo-root context paths.
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PORT=8080 \
+    ANALYTICS_MCP_STATELESS_HTTP=true
+
+WORKDIR /app
+
+COPY integrations/google-analytics-mcp/pyproject.toml integrations/google-analytics-mcp/README.md integrations/google-analytics-mcp/LICENSE ./
+COPY integrations/google-analytics-mcp/analytics_mcp/ ./analytics_mcp/
+
+RUN pip install --no-cache-dir . && \
+    useradd --create-home --uid 10001 appuser
+
+USER appuser
+
+EXPOSE 8080
+
+ENTRYPOINT ["analytics-mcp"]
+CMD ["--transport", "http", "--host", "0.0.0.0"]

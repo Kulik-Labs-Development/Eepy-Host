@@ -46,6 +46,7 @@ export const APP_ICONS: Record<string, string> = {
   zoho: '/app-icons/zoho.png',
   atlassian: '/app-icons/atlassian.png',
   immich: '/app-icons/immich.png',
+  'google-analytics': '/app-icons/google-analytics.png',
 };
 
 export function templateIcon(templateId: string): string | null {

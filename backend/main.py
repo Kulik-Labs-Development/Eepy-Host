@@ -2791,6 +2791,143 @@ def seed_mcp_templates():
         enabled_global=True,
     )
 
+    # Google Analytics (Template #24) - the googleanalytics/google-analytics-mcp
+    # sidecar (pinned submodule integrations/google-analytics-mcp @ 5131882),
+    # ONE read-only image (no --allow-write: the analytics.edit tools stay
+    # off). The upstream is Python with a native streamable-HTTP MCP endpoint
+    # on :8080 at /mcp in stateless mode (--transport http --stateless-http),
+    # so no stdio->HTTP adapter leg (the Immich/B2 class): the image builds
+    # the pinned submodule (integrations/Dockerfile.google-analytics) and the
+    # bridge dials it over the sidecar network.
+    #
+    # Transport: the upstream HTTP mode strictly requires a Google OAuth Bearer
+    # token on EVERY tool request (it never falls back to server-side
+    # ADC), so the gateway resolves the per-user token and it rides the
+    # Authorization header per request (the Cloudflare/Mercury shape:
+    # access_token -> ANALYTICS_ACCESS_TOKEN env_mapping -> Bearer
+    # header template). Per-user OAuth via the client_id_field pattern (the
+    # Outlook per-user shape): each user registers a FREE public-PKCE web
+    # client in their OWN Google Cloud project (no platform-level Google
+    # credentials anywhere) - client_id = GOOGLE_CLIENT_ID from their stored
+    # config, public client, no client secret. The oauth section is the M365
+    # / X / Outlook shape: authorize/token endpoints + the readonly scope.
+    #
+    # NOTE: Google issues a refresh_token only when the authorize URL also
+    # carries access_type=offline (+ prompt=consent so it re-issues one),
+    # which the gateway's build_authorize_url does NOT support - so v1
+    # tokens are hour-lived and the gateway refresh path will 409 (the user
+    # reconnects) once the access token expires. Adding access_type/prompt
+    # is a follow-up backend change (this is a contract-level decision, not
+    # a seed-level tweak).
+    google_analytics = MCPTemplate(
+        id="google-analytics",
+        name="Google Analytics",
+        repo_url="https://github.com/googleanalytics/google-analytics-mcp",
+        description=(
+            "Read your Google Analytics 4 (GA4) surface through one hosted "
+            "connection (the googleanalytics/google-analytics-mcp tool set - "
+            "account/property summaries, property details, custom dimensions "
+            "and metrics, key events, annotations, Google Ads links, run_report, "
+            "realtime reports, funnel reports, and conversions reports - all "
+            "read-only). Bring a free OAuth client from your own Google Cloud "
+            "project (steps on the card), then sign in in the browser (OAuth "
+            "authorization code + PKCE). The write tools stay disabled. "
+            "Tokens stay encrypted at rest."
+        ),
+        config_schema={
+            "category": "Analytics",
+            "type": "object",
+            "properties": {
+                "GOOGLE_CLIENT_ID": {
+                    "type": "string",
+                    "label": "Google Cloud OAuth Client ID",
+                    "placeholder": "your app's client ID",
+                    "help": (
+                        "Step-by-step (about five minutes):\\n"
+                        "1. In Google Cloud Console (console.cloud.google.com), "
+                        "select the project that owns your Google Analytics / "
+                        "GA4 data.\\n"
+                        "2. Enable the Google Analytics Admin API AND the Google "
+                        "Analytics Data API in that project "
+                        "(APIs & Services > Enable APIs).\\n"
+                        "3. Go to APIs & Services > Credentials > Create "
+                        "Credentials > OAuth client ID, type \"Web application\".\\n"
+                        "4. Under Authorized redirect URIs, add exactly "
+                        "https://api.eepy.host/api/mcp/oauth/callback, then Save.\\n"
+                        "5. Copy the Client ID (it ends in .apps.googleusercontent.com) "
+                        "and paste it here. Leave the client secret empty where the "
+                        "console allows it - this is a public client using PKCE.\\n"
+                        "If your Google Workspace restricts client creation, have "
+                        "your IT admin create the client once with these settings "
+                        "and hand you the client ID."
+                    ),
+                    "required": True,
+                },
+            },
+            "required": ["GOOGLE_CLIENT_ID"],
+        },
+        image_tag="ghcr.io/kulik-labs-development/eepy-host-google-analytics",
+        runtime="mcp-server",
+        runtime_config={
+            "image": "ghcr.io/kulik-labs-development/eepy-host-google-analytics:latest",
+            "command": ["python", "-m", "analytics_mcp.server"],
+            "cwd": "integrations/google-analytics-mcp",
+            # Static env pins the stateless HTTP listen contract: the image
+            # sets both (PORT=8080, ANALYTICS_MCP_STATELESS_HTTP=true) and
+            # these are what the runtime_config static env resolves for the
+            # docker backend; the subprocess backend overrides with
+            # subprocess_env={} (stdio).
+            "env": {
+                "ANALYTICS_MCP_STATELESS_HTTP": "true",
+                "PORT": "8080",
+            },
+            "subprocess_env": {},
+            "endpoint": "/mcp",
+            "port": "8080",
+            # The per-user access token stays in the user's credentials
+            # blob (access_token from the hosted OAuth flow). It reaches the
+            # sidecar env as ANALYTICS_ACCESS_TOKEN ONLY so the Bearer header
+            # template can resolve it into the per-request Authorization
+            # header - the upstream reads that header, not the env var.
+            "env_mapping": {
+                "access_token": "ANALYTICS_ACCESS_TOKEN",
+            },
+            "headers": {"Authorization": "Bearer {{ANALYTICS_ACCESS_TOKEN}}"},
+            "oauth": {
+                "authorize_endpoint": "https://accounts.google.com/o/oauth2/v2/auth",
+                "token_endpoint": "https://oauth2.googleapis.com/token",
+                # Public (PKCE) client, no client_secret. The client_id is
+                # PER USER (client_id_field): it comes from the user's stored
+                # GOOGLE_CLIENT_ID config, not from runtime_config (nothing
+                # platform-side is baked in - no env, no shared app; the
+                # user registers a free app in their own Google Cloud project).
+                "client_id_field": "GOOGLE_CLIENT_ID",
+                "dcr": False,
+                "scopes": "https://www.googleapis.com/auth/analytics.readonly",
+                "auth_label": "Google Analytics",
+            },
+            # Read-only probe for POST /config/{id}/test: get_account_summaries
+            # is unauthenticated-friendly (tools/list does NOT 401 with no
+            # token), so the call fails loudly on a missing/bad token instead
+            # of silently "working" - exactly the check a dashboard test
+            # needs. Verified by probe: no Bearer -> isError "Missing OAuth
+            # access token"; fake Bearer -> upstream 401 in the tool result.
+            "test_tool": {"name": "get_account_summaries", "arguments": {}},
+            # The upstream's 10 read-only tools (submodule source, verified
+            # from the tools/list probe). Admin discovery overwrites this
+            # with the authoritative tools/list.
+            "tool_names": [
+                "get_account_summaries", "list_google_ads_links",
+                "get_property_details", "list_property_annotations",
+                "list_key_events", "get_custom_dimensions_and_metrics",
+                "run_report", "run_realtime_report",
+                "run_funnel_report", "run_conversions_report",
+            ],
+        },
+        approved_by_admin=True,
+        enabled_global=True,
+    )
+
     db = SessionLocal()
     try:
         for spec in (happyfox, ebay, portainer, warden, proxmox, trmm, trmm_exec, clarity, bookstack,
@@ -2799,7 +2936,7 @@ def seed_mcp_templates():
                     invoiceninja,
                     homeassistant,
                     elevenlabs,
-                    x, zoho, atlassian, immich):
+                    x, zoho, atlassian, immich, google_analytics):
             existing = db.query(MCPTemplate).filter(MCPTemplate.id == spec.id).first()
             if existing:
                 existing.name = spec.name
