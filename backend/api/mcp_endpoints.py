@@ -33,13 +33,14 @@ from typing import Any
 import httpx
 from cryptography.fernet import InvalidToken
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from api import (
     mcp_bridge,  # absolute import: Uvicorn runs main.py top-level
     mcp_oauth,
+    signed_files,
 )
 from auth import decode_access_token, verify_password
 from database import User, get_db
@@ -785,6 +786,71 @@ def mcp_oauth_cimd_document(template_id: str):
             detail=f"No client metadata document for template '{template_id}'.",
         )
     return doc
+
+
+
+def _content_disposition(filename: str) -> str:
+    """Build a Content-Disposition header, sanitizing the filename.
+
+    Strip everything except alphanumerics, space, dot, underscore and dash;
+    cap at 200 chars; fall back to original.bin.
+    """
+    safe = "".join(c for c in (filename or "").strip() if c.isalnum() or c in " ._-")[:200] or "original.bin"
+    return f'attachment; filename="{safe}"'
+
+
+@router.get("/asset/{token}")
+async def mcp_asset_download(token: str, db: Session = Depends(get_db)):
+    """Serve a user's own asset through a signed URL.
+
+    PUBLIC by design - the HMAC-signed token IS the bearer (same posture as
+    the CIMD document route: no session needed or accepted). The verified
+    payload identifies the template, user, and asset; the route only ever
+    reads that user's own active config, so tenancy is enforced by the token.
+    """
+    payload = signed_files.verify_token(token)
+    if payload is None:
+        raise HTTPException(status_code=410, detail="Link expired or invalid.")
+    if payload["t"] != "immich":
+        raise HTTPException(status_code=404, detail="Not found.")
+    user = db.query(User).filter(User.id == payload["u"]).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="Not found.")
+    creds = _load_active_creds(db, user, "immich")
+    base_url = str(creds.get("IMMICH_BASE_URL") or "").strip().rstrip("/")
+    api_key = str(creds.get("IMMICH_API_KEY") or "").strip()
+    if not base_url or not api_key:
+        raise HTTPException(status_code=404, detail="Not found.")
+    target = f"{base_url}/api/assets/{payload['a']}/original"
+    client = httpx.AsyncClient(timeout=30)  # NOT `async with` - body streams after return
+    try:
+        r = await client.get(target, headers={"x-api-key": api_key}, stream=True)
+    except httpx.HTTPError:
+        await client.aclose()
+        raise HTTPException(status_code=502, detail="Upstream unreachable.") from None
+    if r.status_code == 404:
+        await r.aclose()
+        await client.aclose()
+        raise HTTPException(status_code=404, detail="Asset not found.")
+    if r.status_code != 200:
+        await r.aclose()
+        await client.aclose()
+        raise HTTPException(status_code=502, detail="Upstream error.")
+    media_type = r.headers.get("content-type") or "application/octet-stream"
+    headers = {"Content-Disposition": _content_disposition(payload.get("n") or "")}
+    length = r.headers.get("content-length")
+    if length and length.isdigit():
+        headers["Content-Length"] = length
+
+    async def gen():
+        try:
+            async for chunk in r.aiter_bytes(64 * 1024):
+                yield chunk
+        finally:
+            await r.aclose()
+            await client.aclose()
+
+    return StreamingResponse(gen(), status_code=200, media_type=media_type, headers=headers)
 
 
 @router.get("/oauth/callback")

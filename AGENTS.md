@@ -612,9 +612,10 @@ docker container in production), short-lived and idle-reaped.
  │   │   │                     #   streamable-HTTP at /api/mcp/mcp (stateless),
  │   │   │                     #   ASGI auth middleware, per-user tools/list,
  │   │   │                     #   tools/call → bridge/registry routing
- │   │   └── mcp_bridge.py     # modular sidecar bridge: spawn/reuse per-user
+ │   │   ├── mcp_bridge.py     # modular sidecar bridge: spawn/reuse per-user
  │   │                         #   MCP sidecars (subprocess or docker), speak
  │   │                         #   MCP (tools/list, tools/call), idle reaper
+│   │   └── signed_files.py    # signed-URL asset wrapper: mint/verify HMAC tokens (900s TTL) + the GET /api/mcp/asset/{token} route
 │   ├── models/
 │   │   └── mcp_models.py     # MCPTemplate, UserMCPConfig, MCPUserToolKey,
 │   │                         #   MCPSidecar (durable sidecar tracking),
@@ -717,6 +718,7 @@ All under `/api/mcp` (router prefix in `api/mcp_endpoints.py`):
 | `POST /api/mcp/config/{template_id}/test` | Test stored credentials live | USER / Tool Key |
 | `GET/POST/PUT /api/mcp/proxy/{template_id}/{tool_name}` | The core proxy: decrypt in memory → call upstream → stream back. ALSO bound at `/api/mcp/{template_id}/{tool_name}` (no `proxy` segment) via `mcp_proxy_alias` so pre-fix Open WebUI spec imports (which call the base-URL + path shape) keep working | USER / Tool Key |
 | `POST /api/mcp/mcp` | The native MCP endpoint (AI Platform connector): streamable-HTTP JSON-RPC (`initialize`, `tools/list`, `tools/call`) served by `api/mcp_stream.py` — per-user tool list, proxy-equivalent calls, `eepy__status` built-in. NOT a FastAPI route (ASGI middleware + SDK session manager); see "Native MCP endpoint" below | USER / Tool Key |
+| `GET /api/mcp/asset/{token}` | Signed asset download proxy (`api/signed_files.py`): verifies an HMAC-SHA256 token (900s TTL) and streams the owner's asset upstream — the generic `{url,size,filename}` download primitive (Immich first consumer); 410 on tampered/expired token | public (token in path) |
 | `GET /superuser/mcp/templates` | Discovery state for every approved template (`tool_count`, `tools_discovered_at`) — backs the superuser Tool Discovery panel; `tool_count=0` means the OpenAPI spec serves untyped name-only tools for it | SUPERUSER |
 | `POST /superuser/mcp/templates/{template_id}/discover` | Run `tools/list` against the template's sidecar (superuser's own creds) and store the tool schemas | SUPERUSER |
 | `PATCH /superuser/mcp/templates/{template_id}/runtime` | Register/update a template's sidecar spec (`runtime`, `runtime_config`, approval flags) | SUPERUSER |

@@ -44,7 +44,7 @@ from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 from sqlalchemy.orm import Session
 
-from api import mcp_bridge, mcp_oauth
+from api import mcp_bridge, mcp_oauth, signed_files
 from api.mcp_endpoints import (
     MCP_STREAM_PATH,
     TEMPLATE_REGISTRY,
@@ -247,6 +247,43 @@ async def _native_call(template: MCPTemplate, user: User, creds: dict[str, str],
     return result.get("status_code", 502), result.get("data")
 
 
+def _rewrite_download_original(data, user_id):
+    """Rewrite an Immich download_original response as a signed-URL payload.
+
+    Returns the new result text (JSON string), or None when the response is
+    not a url-mode envelope (base64 content, plain text) so the caller can
+    leave it untouched.
+    """
+    if not isinstance(data, str) or not data.strip():
+        return None
+    try:
+        envelope = json.loads(data)
+    except Exception:
+        return None
+    if not isinstance(envelope, dict):
+        return None
+    result = envelope.get("result")
+    if not isinstance(result, dict):
+        return None
+    original_url = result.get("original_url")
+    original_file_name = result.get("original_file_name")
+    mime = result.get("mime_type")
+    if not (isinstance(original_url, str) and isinstance(original_file_name, str) and isinstance(mime, str)):
+        return None
+    asset_id = result.get("id")
+    if not isinstance(asset_id, str) or not asset_id:
+        m = re.search(r"/assets/([^/]+)/original", original_url)
+        asset_id = m.group(1) if m else None
+    if not asset_id:
+        return None
+    token = signed_files.mint_token("immich", user_id, asset_id, original_file_name)
+    return json.dumps({
+        "url": f"{mcp_oauth.oauth_base_url()}/api/mcp/asset/{token}",
+        "size": result.get("file_size"),
+        "filename": original_file_name,
+    })
+
+
 @server.call_tool(validate_input=False)
 async def _call_tool(name: str, arguments: dict | None) -> types.CallToolResult:
     """tools/call -> the same routing as the REST proxy (bridge or native)."""
@@ -297,6 +334,10 @@ async def _call_tool(name: str, arguments: dict | None) -> types.CallToolResult:
         except mcp_bridge.BridgeError as exc:
             logger.warning(f"mcp-stream: {template_id}/{tool_name} bridge error for user {user.username}: {exc}")
             return _error_result(f"Sidecar call failed: {exc}")
+        if not is_error and template_id == "immich" and tool_name == "immich_assets_download_original":
+            rewritten = _rewrite_download_original(data, user.id)
+            if rewritten is not None:
+                data, is_error = rewritten, False
         await asyncio.to_thread(_mark_used_sync, user.id, template.id)
         text = data if isinstance(data, str) else json.dumps(data, default=str, indent=2)
         if is_error:
