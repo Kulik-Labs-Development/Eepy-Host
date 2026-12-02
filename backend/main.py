@@ -2932,6 +2932,115 @@ def seed_mcp_templates():
         enabled_global=True,
     )
 
+    # reMarkable (Template #25): the SamMorrowDrums/remarkable-mcp sidecar (pinned
+    # submodule integrations/remarkable-mcp @ 5b8fa7f) - the official reMarkable
+    # cloud API / tablet transport. The upstream is Python/mcp 2.x and serves its
+    # OWN native Streamable HTTP endpoint (no stdio->HTTP adapter - the
+    # Immich/Google-Analytics posture). The sidecar image builds the pinned
+    # submodule (integrations/Dockerfile.remarkable) and runs it on the sidecar
+    # network.
+    #
+    # Transport: streamable-HTTP on :8000 at /mcp. The upstream's HTTP mode has NO
+    # server-side auth - the bind host is concrete (the entrypoint resolves the
+    # container's own IP at start: wildcard binds are rejected by the upstream
+    # CLI and loopback would be unreachable from the bridge), credentials are
+    # process config only (cloud: REMARKABLE_TOKEN; SSH: REMARKABLE_SSH_*; USB:
+    # REMARKABLE_USB_HOST) and never ride HTTP headers. The isolation is the
+    # user's own REMARKABLE_TOKEN riding env, the same posture as eBay/Spotify.
+    #
+    # NOTE: the upstream's default surface is CLOUD transport (the token comes
+    # from a one-time --register CODE at setup). The SSH / USB / local-dir
+    # transports exist upstream but are NOT offered by this default seed (the
+    # ssh host/user/port/password/key fields are documented in the upstream
+    # README as the alternative) - the seed carries only REMARKABLE_TOKEN.
+    # Uploads ride host-absolute file paths which the sidecar cannot resolve
+    # (out-of-band upload, see the upstream docs); exports use a short-lived
+    # in-process ResourceLink; OCR is a best-effort optional path (tesseract
+    # is not installed in the image).
+    remarkable = MCPTemplate(
+        id="remarkable",
+        name="Remarkable",
+        repo_url="https://github.com/SamMorrowDrums/remarkable-mcp",
+        description=(
+            "Access your reMarkable tablet through one connection (the "
+            "remarkable-mcp tool set: browse, read, search, recent, image, "
+            "export, and library management - upload, mkdir, move, rename, "
+            "delete). One-time setup: run `remarkable-mcp --register CODE` "
+            "with your tablet's one-time code and paste the resulting token "
+            "here (cloud transport). The Eepy host must be able to reach the "
+            "reMarkable cloud API. Tokens stay encrypted at rest. SSH / USB / "
+            "local-dir alternative transports are documented in the upstream "
+            "README but are not part of this default surface."
+        ),
+        config_schema={
+            "category": "Notes / Documents",
+            "type": "object",
+            "properties": {
+                "REMARKABLE_TOKEN": {
+                    "type": "password",
+                    "label": "reMarkable Cloud Token",
+                    "placeholder": "the token from --register CODE",
+                    "help": (
+                        "One-time setup: run `remarkable-mcp --register CODE` "
+                        "on your tablet (my.remarkable.com/device/desktop/connect) "
+                        "and paste the printed token here. Credentials stay "
+                        "encrypted at rest. SSH / USB / local-dir transports are "
+                        "an alternative - see the upstream README - but are NOT "
+                        "part of this default surface."
+                    ),
+                    "required": True,
+                },
+            },
+            "required": ["REMARKABLE_TOKEN"],
+        },
+        image_tag="ghcr.io/kulik-labs-development/eepy-host-remarkable",
+        runtime="mcp-server",
+        runtime_config={
+            "image": "ghcr.io/kulik-labs-development/eepy-host-remarkable:latest",
+            # Subprocess path is NOT wired (best-effort placeholder, image-only):
+            # the upstream pins mcp>=2.3.0,<3.0.0 (the 2.x line), which the
+            # backend interpreter does NOT carry (it runs mcp 1.29.0).
+            "command": ["python", "-m", "remarkable_mcp.cli"],
+            "cwd": "integrations/remarkable-mcp",
+            # Static env pins the listen contract (image ENV sets PORT=8000 and
+            # the entrypoint reads it; the bridge overlays mapped credentials).
+            "env": {
+                "PORT": "8000",
+            },
+            "endpoint": "/mcp",
+            "port": "8000",
+            # Credentials ride env vars 1:1 (the upstream reads REMARKABLE_TOKEN
+            # from env in cloud mode). No generated_secrets/headers gate: the
+            # endpoint has no server-side auth - the isolation is the user's
+            # own REMARKABLE_TOKEN, the eBay/Spotify posture.
+            "env_mapping": {
+                "REMARKABLE_TOKEN": "REMARKABLE_TOKEN",
+            },
+            # Read-only probe for POST /config/{id}/test: remarkable_status
+            # is read_only (STATUS_ANNOTATIONS) and reports the effective
+            # transport + connection state, so a missing/bad token fails the
+            # dashboard test loudly instead of silently passing.
+            "test_tool": {"name": "remarkable_status", "arguments": {}},
+            # The full tool set (14 tools in cloud mode, verified from the
+            # submodule source at 5b8fa7f): 7 read + 6 write (upload /
+            # markdown_to_pdf / mkdir / move / rename / delete) + 1 canvas.
+            # SSH-only tools (remarkable_author, remarkable_refresh) are NOT
+            # part of the cloud default surface and are not listed.
+            "tool_names": [
+                "remarkable_read", "remarkable_browse", "remarkable_recent",
+                "remarkable_search", "remarkable_status", "remarkable_image",
+                "remarkable_export",
+                "remarkable_upload", "remarkable_markdown_to_pdf",
+                "remarkable_mkdir", "remarkable_move", "remarkable_rename",
+                "remarkable_delete",
+                "remarkable_canvas",
+            ],
+        },
+        approved_by_admin=True,
+        enabled_global=True,
+    )
+
+
     db = SessionLocal()
     try:
         for spec in (happyfox, ebay, portainer, warden, proxmox, trmm, trmm_exec, clarity, bookstack,
@@ -2940,7 +3049,7 @@ def seed_mcp_templates():
                     invoiceninja,
                     homeassistant,
                     elevenlabs,
-                    x, zoho, atlassian, immich, google_analytics):
+                    x, zoho, atlassian, immich, google_analytics, remarkable):
             existing = db.query(MCPTemplate).filter(MCPTemplate.id == spec.id).first()
             if existing:
                 existing.name = spec.name

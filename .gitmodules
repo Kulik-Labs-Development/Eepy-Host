@@ -43,3 +43,6 @@
 [submodule "integrations/google-analytics-mcp"]
 	path = integrations/google-analytics-mcp
 	url = https://github.com/googleanalytics/google-analytics-mcp
+[submodule "integrations/remarkable-mcp"]
+	path = integrations/remarkable-mcp
+	url = https://github.com/SamMorrowDrums/remarkable-mcp

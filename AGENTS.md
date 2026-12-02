@@ -512,6 +512,33 @@ docker container in production), short-lived and idle-reaped.
   icons for x / zoho / atlassian / immich landed in this push
   (frontend/public/app-icons/ + APP_ICONS in frontend/lib/mcp.ts). Tests:
   backend/tests/test_mcp_immich.py.
+
+ - reMarkable is Template #25, same modular pattern from the
+  `integrations/remarkable-mcp` git submodule (github.com/SamMorrowDrums/
+  remarkable-mcp - MIT, Python/mcp 2.x, 14 tools over the reMarkable cloud
+  API / tablet transport: browse/read/search/recent/image/export + library
+  management - upload, markdown_to_pdf, mkdir, move, rename, delete - plus
+  the interactive canvas tool). No stdio->HTTP adapter: the upstream serves
+  its OWN native streamable-HTTP endpoint (the Immich/Google-Analytics
+  posture). integrations/Dockerfile.remarkable (repo-root context, python:3.12-slim +
+  curl + non-root appuser uid 10001, exec-form entrypoint resolving the
+  container's own IP at start - the upstream rejects wildcard binds and
+  loopback would be unreachable from the bridge - and runs --http on $PORT,
+  default 8000, HEALTHCHECK) builds it as `eepy-host-remarkable` and the bridge
+  dials it on :8000/mcp over the sidecar network. NO server-side auth and NO
+  gateway auth gate: the upstream endpoint has no auth (source-verified) -
+  the isolation is the user's own REMARKABLE_TOKEN riding env (env_mapping
+  1:1, the eBay/Spotify posture), no generated_secrets/headers. The default
+  surface is CLOUD transport (a one-time --register CODE at setup, paste the
+  token); SSH / USB / local-dir transports exist upstream but are NOT in
+  this seed (the ssh host/user/port/password/key fields are documented in
+  the upstream README as the alternative). Uploads ride host-absolute file
+  paths which the sidecar cannot resolve (out-of-band upload); exports use a
+  short-lived in-process remarkableexport://{format}/{id} ResourceLink; OCR
+  is best-effort (tesseract not installed in the image). test_tool =
+  remarkable_status (read-only). Subprocess dev path NOT wired (image-only) -
+  the upstream pins mcp>=2.3.0,<3.0.0 while the backend interpreter carries
+  mcp 1.29.0. Tests: backend/tests/test_mcp_remarkable.py.
  - The unified proxy (`/api/mcp/proxy/{template_id}/{tool_name}`) routes by
   template `runtime`: `mcp-server` → generic bridge (`api/mcp_bridge.py`),
   `native` → hardcoded `TEMPLATE_REGISTRY` (HappyFox reference path, kept for
@@ -685,6 +712,11 @@ docker container in production), short-lived and idle-reaped.
 │   │                         #    pinned supergateway stdio->streamable-HTTP
 │   │                         #    adapter on :3000 - ONE image, both
 │   │                         #    Outlook templates)
+
+│   ├── Dockerfile.remarkable #   (python:3.12-slim; pip-installs the submodule;
+│   │                         #    native streamable-HTTP on :8000; HEALTHCHECK;
+│   │                         #    non-root; exec-form entrypoint resolves the
+│   │                         #    container IP)
 │   ├── happyfox-mcp/         # GIT SUBMODULE → Glitch3dPenguin/happyfox-mcp
 │   ├── ebay-mcp/             # GIT SUBMODULE → YosefHayim/ebay-mcp
 │   ├── portainer-mcp/        # GIT SUBMODULE → portainer/portainer-mcp
@@ -696,7 +728,8 @@ docker container in production), short-lived and idle-reaped.
 │   ├── spotify-mcp/          # GIT SUBMODULE → marcelmarais/spotify-mcp-server
 │   ├── ghost-blog-mcp/       # GIT SUBMODULE → Glitch3dPenguin/ghost-blog-mcp
 │   ├── invoiceninja-mcp/     # GIT SUBMODULE → Glitch3dPenguin/Invoice-Ninja-MCP
-│   └── outlook-mcp/          # GIT SUBMODULE → ryaker/outlook-mcp (m365-mcp)
+│   ├── outlook-mcp/          # GIT SUBMODULE → ryaker/outlook-mcp (m365-mcp)
+│   └── remarkable-mcp/       # GIT SUBMODULE → SamMorrowDrums/remarkable-mcp
 └── assets/
 ```
 
@@ -1330,7 +1363,7 @@ proxies each `tools/call` to `POST /api/mcp/proxy/{template}/{tool}`):
   (a plain clone leaves the submodule dir empty until
   `git submodule update --init`).
 - **Two CI workflows, both on push to main:** `CI` (ruff+pytest, eslint+tsc —
-  no image builds) and   `Build and Push to GHCR`, which builds **fifteen**
+  no image builds) and   `Build and Push to GHCR`, which builds **sixteen**
   images: `eepy-host-backend`, `eepy-host-frontend`, `eepy-host-happyfox`
   (sidecar, built from the submodule via `integrations/Dockerfile.happyfox`),
   `eepy-host-ebay` (sidecar, via `integrations/Dockerfile.ebay`),
@@ -1355,13 +1388,16 @@ proxies each `tools/call` to `POST /api/mcp/proxy/{template}/{tool}`):
   and `eepy-host-outlook` (sidecar, via `integrations/Dockerfile.outlook`
   - built from the integrations/outlook-mcp submodule; ONE image serves
   BOTH the outlook_personal and outlook_business templates)
+  and `eepy-host-remarkable` (sidecar, via `integrations/Dockerfile.remarkable`
+  - built from the integrations/remarkable-mcp submodule)
   — all sidecars built with the repo root as build context. So every push to
   main refreshes all deployed images.
   - **Seed roll-forward:** `seed_mcp_templates()` in `main.py` updates the
-  existing seeded rows' (all twenty-two seeded specs - happyfox, ebay, portainer,
+  existing seeded rows' (all twenty-eight seeded specs - happyfox, ebay, portainer,
   warden, proxmox, trmm, trmm_exec, clarity, bookstack, cloudflare,
   cloudflare_full, uber, ubereats, outlook_personal, outlook_business,
-  spotify, mercury, ghost, b2, invoiceninja, homeassistant, elevenlabs) `runtime`,
+  spotify, mercury, ghost, b2, invoiceninja, homeassistant, elevenlabs, x, zoho,
+  atlassian, immich, google_analytics, remarkable) `runtime`,
   `runtime_config`, `config_schema`, `image_tag`, and approval flags on
   **every boot** (idempotent). That is how spec changes reach the live DB —
   pushing a backend change is enough; no manual DB edit needed.

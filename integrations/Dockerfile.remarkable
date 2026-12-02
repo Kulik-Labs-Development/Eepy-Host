@@ -1,0 +1,51 @@
+# reMarkable MCP sidecar image (Template #25).
+#
+# SOURCE OF TRUTH: integrations/remarkable-mcp (git submodule ->
+# github.com/SamMorrowDrums/remarkable-mcp, pinned at 5b8fa7f). This Dockerfile
+# only builds that code into an image; it is NOT where the server code lives.
+#
+# Build context must be the REPO ROOT (CI sets context: ./), so the
+# integrations/remarkable-mcp/ paths below resolve to exactly the submodule
+# commit this repo pins.
+#
+# The upstream serves its own native Streamable HTTP mode (no stdio->HTTP
+# adapter leg - the Proxmox/TRMM/Google-Analytics posture). It requires a
+# CONCRETE bind host: the CLI rejects wildcard addresses (0.0.0.0 / ::) and
+# loopback would be unreachable from the bridge (the bridge dials the sidecar
+# by container IP over the internal eepy-sidecars network). So the entrypoint
+# resolves the container's own IP at runtime and binds it
+# (--http --host <container-ip> --port $PORT). The upstream is otherwise
+# unchanged: mcp 2.x line (mcp>=2.3.0,<3.0.0 - same posture as the trmm /
+# google-analytics sidecar: the image installs the upstream's own dependency
+# set, never the backend's mcp 1.x), non-root appuser (uid 10001).
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PORT=8000
+
+WORKDIR /app
+
+COPY integrations/remarkable-mcp/pyproject.toml integrations/remarkable-mcp/README.md integrations/remarkable-mcp/LICENSE ./
+COPY integrations/remarkable-mcp/remarkable_mcp/ ./remarkable_mcp/
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir . && \
+    useradd --create-home --uid 10001 appuser
+
+USER appuser
+
+EXPOSE 8000
+
+# The upstream has no /health route (unlike immich); any HTTP response proves
+# the app's HTTP stack is bound (curl exits 0 on any non-error response without
+# -f). The readiness probe is TCP-level by design (the bridge probes TCP too).
+HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
+    CMD curl -s -o /dev/null "http://127.0.0.1:$PORT/" || exit 1
+
+# The upstream requires a concrete bind host; resolve this container's own IP
+# at start (loopback would be unreachable from the bridge, wildcard is
+# rejected by the upstream CLI). Port comes from $PORT (default 8000).
+ENTRYPOINT ["/bin/sh", "-c", "exec remarkable-mcp --http --host \"$(python3 -c 'import socket; print(socket.gethostbyname(socket.gethostname()))')\" --port \"$PORT\""]

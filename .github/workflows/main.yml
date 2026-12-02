@@ -244,6 +244,20 @@ jobs:
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-immich:latest
           labels: ${{ steps.meta.outputs.labels }}
 
+      - name: Build and push reMarkable MCP sidecar image
+        # Built from the integrations/remarkable-mcp submodule (upstream
+        # SamMorrowDrums/remarkable-mcp, pinned at 5b8fa7f) so the deployed
+        # sidecar always matches the exact upstream commit this repo
+        # pins. The upstream is Python/mcp 2.x with a native streamable-HTTP
+        # endpoint on :8000 - no stdio->HTTP adapter leg.
+        uses: docker/build-push-action@v5
+        with:
+          context: ./
+          file: ./integrations/Dockerfile.remarkable
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-remarkable:latest
+          labels: ${{ steps.meta.outputs.labels }}
+
       - name: Build and push Frontend image
         # The public analytics ids (GA4 + Clarity) are baked into the client
         # bundle as build args from repo secrets; unset = no analytics tags.
