@@ -127,6 +127,9 @@ def test_seeded_template_shape(client, tid):
     assert field["required"] is True
     assert "Application (client) ID" in field["help"]
     assert "api.eepy.host/api/mcp/oauth/callback" in field["help"]
+    # The full setup shape: the 9 delegated scopes + admin consent.
+    assert "Mail.ReadWrite" in field["help"]
+    assert "admin consent" in field["help"]
     assert schema["required"] == [AZURE_FIELD]
     # image_tag without the :latest suffix (the runtime_config image has it).
     assert t.image_tag == "ghcr.io/kulik-labs-development/eepy-host-outlook"
