@@ -2965,7 +2965,7 @@ def seed_mcp_templates():
             "Access your reMarkable tablet through one connection (the "
             "remarkable-mcp tool set: browse, read, search, recent, image, "
             "export, and library management - upload, mkdir, move, rename, "
-            "delete). One-time setup: generate a one-time code at my.remarkable.com/device/desktop/connect, then run `remarkable-mcp --register CODE` on your machine (not the tablet) and paste the printed token here (cloud transport). The Eepy host must be able to reach the "
+            "delete). One-time setup: generate a one-time code at my.remarkable.com/device/desktop/connect, then run `remarkable-mcp --register CODE` on your machine (not the tablet); it saves the token to ~/.rmapi, so paste the contents of that file here (cloud transport). The Eepy host must be able to reach the "
             "reMarkable cloud API. Tokens stay encrypted at rest. SSH / USB / "
             "local-dir alternative transports are documented in the upstream "
             "README but are not part of this default surface."
@@ -2977,9 +2977,9 @@ def seed_mcp_templates():
                 "REMARKABLE_TOKEN": {
                     "type": "password",
                     "label": "reMarkable Cloud Token",
-                    "placeholder": "the token from --register CODE",
+                    "placeholder": "contents of ~/.rmapi",
                     "help": (
-                        "One-time setup: generate a one-time code at my.remarkable.com/device/desktop/connect (in a browser), then run `uvx remarkable-mcp --register CODE` on your own machine (not the tablet) - it exchanges the code for a token and prints it. Paste that token here. The tablet is NOT involved (cloud transport talks to the reMarkable cloud API). SSH / USB / local-dir transports are an alternative - see the upstream README - but are NOT part of this default surface."
+                        "One-time setup: generate a one-time code at my.remarkable.com/device/desktop/connect (in a browser), then run `uvx remarkable-mcp --register CODE` on your own machine (not the tablet). It saves the token to a small JSON file at ~/.rmapi (it does not print it) - paste the contents of that file here. The tablet is NOT involved (cloud transport talks to the reMarkable cloud API). SSH / USB / local-dir transports are an alternative - see the upstream README - but are NOT part of this default surface."
                     ),
                     "required": True,
                 },
