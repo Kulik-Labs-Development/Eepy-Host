@@ -382,7 +382,7 @@ docker container in production), short-lived and idle-reaped.
   tools/call 403'd on the missing convai scope (fixed same day, above).
  - Outlook Personal + Outlook Business/School are Templates #18/#19, same
   modular pattern from the integrations/outlook-mcp git submodule
-  (github.com/ryaker/outlook-mcp, m365-mcp, MIT) — ONE image
+  (github.com/e3ndr-agent/outlook-mcp, a fork of ryaker/outlook-mcp (m365-mcp, MIT; carries the 12-03 nested-folder fix: slash-path resolution + paginated full-depth child listings)) — ONE image
   (eepy-host-outlook, node:22-alpine + pinned supergateway 3.4.3
   stdio->streamable-HTTP adapter on :3000 /mcp, the Clarity pattern), TWO
   template configs (the card is seed config, not a code path); hosted
@@ -728,7 +728,7 @@ docker container in production), short-lived and idle-reaped.
 │   ├── spotify-mcp/          # GIT SUBMODULE → marcelmarais/spotify-mcp-server
 │   ├── ghost-blog-mcp/       # GIT SUBMODULE → Glitch3dPenguin/ghost-blog-mcp
 │   ├── invoiceninja-mcp/     # GIT SUBMODULE → Glitch3dPenguin/Invoice-Ninja-MCP
-│   ├── outlook-mcp/          # GIT SUBMODULE → ryaker/outlook-mcp (m365-mcp)
+│   ├── outlook-mcp/          # GIT SUBMODULE → e3ndr-agent/outlook-mcp (fork of ryaker/outlook-mcp, m365-mcp)
 │   └── remarkable-mcp/       # GIT SUBMODULE → SamMorrowDrums/remarkable-mcp
 └── assets/
 ```
