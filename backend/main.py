@@ -2767,6 +2767,139 @@ def seed_mcp_templates():
         enabled_global=True,
     )
 
+    # Outlook (Template #26, two cards): the cleanroom rebuild of the 12-03
+    # outlook-mcp (github.com/Glitch3dPenguin/microsoft-outlook-mcp, pinned
+    # submodule integrations/outlook-mcp @ e42d049). Python/mcp 2.x, 34 tools
+    # across Outlook email, calendar, and OneDrive; native streamable-HTTP in
+    # stateless mode on :8080 at /mcp (--transport http) - no stdio->HTTP
+    # adapter leg (the Google-Analytics posture). ONE image serves both cards;
+    # the OUTLOOK_MCP_MODE static env selects personal vs work/school.
+    #
+    # Auth: device code INSIDE the sidecar (MSAL). The gateway carries NO
+    # oauth section and NO Bearer header and NO generated secrets: each user
+    # registers a free Azure app (public client, the device-code flow needs no
+    # redirect URI) with the delegated Microsoft Graph scopes, pastes the
+    # client ID (AZURE_CLIENT_ID), and approves the device code at
+    # microsoft.com/devicelogin on the first connect. Tokens persist to
+    # OUTLOOK_MCP_CACHE_DIR (sidecar-created 0700 dir / 0600 file) so a
+    # completed login survives sidecar reaps. The per-user client id rides
+    # env_mapping into the mode-specific client-id env var.
+    _OUTLOOK_TOOLS = [
+        "about", "authenticate", "check-auth-status",
+        "list-folders", "create-folder", "list-emails", "search-emails",
+        "read-email", "send-email", "draft-email", "mark-as-read",
+        "delete-email", "move-emails", "list-rules", "create-rule",
+        "edit-rule-sequence", "list-attachments", "read-attachment",
+        "download-attachment",
+        "list-events", "create-event", "update-event", "delete-event",
+        "cancel-event", "decline-event", "check-availability",
+        "onedrive-list", "onedrive-search", "onedrive-download",
+        "onedrive-upload", "onedrive-upload-large", "onedrive-share",
+        "onedrive-create-folder", "onedrive-delete",
+    ]
+
+    def _outlook_spec(card_id, card_name, mode, client_env_var, account_blurb):
+        return MCPTemplate(
+            id=card_id,
+            name=card_name,
+            repo_url="https://github.com/Glitch3dPenguin/microsoft-outlook-mcp",
+            description=(
+                "Read, send, and organize your Microsoft 365 surface "
+                "through one hosted connection ("
+                f"{account_blurb}"
+                "): 34 tools across Outlook email (list, search, read, "
+                "send, drafts, folders, rules, attachments), calendar "
+                "(events, availability, decline, cancel), and OneDrive "
+                "(list, search, download, upload, share, folders). Setup: "
+                "register a free app in your own Azure directory (steps "
+                "on the card), paste the client ID, then approve the "
+                "Microsoft device code the first time you connect. "
+                "Tokens stay encrypted at rest."
+            ),
+            config_schema={
+                "category": "Email",
+                "type": "object",
+                "properties": {
+                    "AZURE_CLIENT_ID": {
+                        "type": "string",
+                        "label": "Azure app client ID",
+                        "placeholder": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+                        "help": (
+                            "Step-by-step (about five minutes):\\n"
+                            "1. Go to https://portal.azure.com and sign in with "
+                            "the same account you will connect here.\\n"
+                            "2. Open Microsoft Entra ID > App registrations > "
+                            "New registration.\\n"
+                            "3. Name it anything (e.g. eepy-outlook). Pick the "
+                            "supported account types that match the card "
+                            "(personal card: personal Microsoft accounts only; "
+                            "work or school card: any organization directory "
+                            "and personal accounts).\\n"
+                            "4. Redirect URI: leave EMPTY (the device-code flow "
+                            "needs none) and Register.\\n"
+                            "5. Under API permissions, add these delegated "
+                            "Microsoft Graph permissions: offline_access, "
+                            "User.Read, Mail.Read, Mail.ReadWrite, Mail.Send, "
+                            "Calendars.Read, Calendars.ReadWrite, Files.Read, "
+                            "Files.ReadWrite.\\n"
+                            "6. Copy the Application (client) ID from the "
+                            "Overview page and paste it here.\\n"
+                            "7. On first connect, eepy shows a Microsoft "
+                            "device code - open https://microsoft.com/devicelogin, "
+                            "enter the code, and sign in with the same "
+                            "account to approve it."
+                        ),
+                        "required": True,
+                    },
+                },
+                "required": ["AZURE_CLIENT_ID"],
+            },
+            image_tag="ghcr.io/kulik-labs-development/eepy-host-outlook",
+            runtime="mcp-server",
+            runtime_config={
+                "image": "ghcr.io/kulik-labs-development/eepy-host-outlook:latest",
+                "command": ["python", "-m", "microsoft_outlook_mcp.main"],
+                "cwd": "integrations/outlook-mcp",
+                # Static env: the card mode + the persistent MSAL token-cache
+                # location (inside the non-root appuser home; the sidecar
+                # creates the 0700 dir / 0600 file). Device-code tokens
+                # survive sidecar reaps because of this path. The stdio
+                # subprocess dev path inherits the same static env.
+                "env": {
+                    "OUTLOOK_MCP_MODE": mode,
+                    "OUTLOOK_MCP_CACHE_DIR": "/home/appuser/.cache/microsoft-outlook-mcp",
+                },
+                "endpoint": "/mcp",
+                "port": "8080",
+                # The per-user Azure client id (AZURE_CLIENT_ID from the stored
+                # config) rides env into the mode-specific client-id var the
+                # sidecar reads.
+                "env_mapping": {"AZURE_CLIENT_ID": client_env_var},
+                # NO headers / NO generated_secrets: there is no Bearer gate -
+                # auth is the in-sidecar device-code login.
+                # Read-only probe for POST /config/{id}/test: check-auth-status
+                # reports the login state, so a missing or incomplete
+                # device-code login fails the dashboard test loudly instead of
+                # silently passing.
+                "test_tool": {"name": "check-auth-status", "arguments": {}},
+                # The full 34-tool surface (verified from the tools/list probe
+                # at the pinned commit). Admin discovery overwrites this with
+                # the authoritative tools/list.
+                "tool_names": _OUTLOOK_TOOLS,
+            },
+            approved_by_admin=True,
+            enabled_global=True,
+        )
+
+    outlook_personal = _outlook_spec(
+        "outlook_personal", "Outlook (Personal)", "personal",
+        "OUTLOOK_MCP_PERSONAL_CLIENT_ID",
+        "for your personal Microsoft account")
+    outlook_business = _outlook_spec(
+        "outlook_business", "Outlook (Work or School)", "business",
+        "OUTLOOK_MCP_BUSINESS_CLIENT_ID",
+        "for your work or school account")
+
     # reMarkable (Template #25): the SamMorrowDrums/remarkable-mcp sidecar (pinned
     # submodule integrations/remarkable-mcp @ 5b8fa7f) - the official reMarkable
     # cloud API / tablet transport. The upstream is Python/mcp 2.x and serves its
@@ -2877,7 +3010,8 @@ def seed_mcp_templates():
                     invoiceninja,
                     homeassistant,
                     elevenlabs,
-                    x, zoho, atlassian, immich, google_analytics, remarkable):
+                    x, zoho, atlassian, immich, google_analytics,
+                    remarkable, outlook_personal, outlook_business):
             existing = db.query(MCPTemplate).filter(MCPTemplate.id == spec.id).first()
             if existing:
                 existing.name = spec.name

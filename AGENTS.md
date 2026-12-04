@@ -520,6 +520,7 @@ docker container in production), short-lived and idle-reaped.
   remarkable_status (read-only). Subprocess dev path NOT wired (image-only) -
   the upstream pins mcp>=2.3.0,<3.0.0 while the backend interpreter carries
   mcp 1.29.0. Tests: backend/tests/test_mcp_remarkable.py.
+ - Outlook is Template #26, TWO cards sharing ONE image: `outlook_personal` (personal Microsoft accounts) and `outlook_business` (work or school). The cleanroom rebuild of the 12-03 outlook-mcp (github.com/Glitch3dPenguin/microsoft-outlook-mcp, pinned submodule integrations/outlook-mcp @ e42d049) - Python/mcp 2.x, 34 tools across Outlook email, calendar, and OneDrive, native streamable-HTTP in stateless mode on :8080/mcp (--transport http) - no stdio->HTTP adapter leg (the Google-Analytics posture). Auth is device code INSIDE the sidecar (MSAL): NO gateway oauth section, NO Bearer header, NO generated secrets - each user registers a free Azure app (public client, device-code flow, 9 delegated Microsoft Graph scopes) and pastes the client ID (AZURE_CLIENT_ID -> env_mapping -> OUTLOOK_MCP_PERSONAL_CLIENT_ID / OUTLOOK_MCP_BUSINESS_CLIENT_ID; OUTLOOK_MCP_MODE static env selects the card). The MSAL token cache persists to OUTLOOK_MCP_CACHE_DIR (sidecar-created 0700 dir / 0600 file) so a completed device-code login survives sidecar reaps. integrations/Dockerfile.outlook (repo-root context, python:3.12-slim, non-root appuser uid 10001) builds `eepy-host-outlook` (ONE image, the mode is per-template env). test_tool = check-auth-status. Tests: backend/tests/test_mcp_outlook.py.
  - The unified proxy (`/api/mcp/proxy/{template_id}/{tool_name}`) routes by
   template `runtime`: `mcp-server` → generic bridge (`api/mcp_bridge.py`),
   `native` → hardcoded `TEMPLATE_REGISTRY` (HappyFox reference path, kept for
@@ -704,7 +705,8 @@ docker container in production), short-lived and idle-reaped.
 │   ├── spotify-mcp/          # GIT SUBMODULE → marcelmarais/spotify-mcp-server
 │   ├── ghost-blog-mcp/       # GIT SUBMODULE → Glitch3dPenguin/ghost-blog-mcp
 │   ├── invoiceninja-mcp/     # GIT SUBMODULE → Glitch3dPenguin/Invoice-Ninja-MCP
-│   └── remarkable-mcp/       # GIT SUBMODULE → SamMorrowDrums/remarkable-mcp
+│   ├── remarkable-mcp/       # GIT SUBMODULE → SamMorrowDrums/remarkable-mcp
+│   └── outlook-mcp/          # GIT SUBMODULE → Glitch3dPenguin/microsoft-outlook-mcp
 └── assets/
 ```
 
@@ -1338,7 +1340,7 @@ proxies each `tools/call` to `POST /api/mcp/proxy/{template}/{tool}`):
   (a plain clone leaves the submodule dir empty until
   `git submodule update --init`).
 - **Two CI workflows, both on push to main:** `CI` (ruff+pytest, eslint+tsc —
-  no image builds) and   `Build and Push to GHCR`, which builds **sixteen**
+  no image builds) and   `Build and Push to GHCR`, which builds **seventeen**
   images: `eepy-host-backend`, `eepy-host-frontend`, `eepy-host-happyfox`
   (sidecar, built from the submodule via `integrations/Dockerfile.happyfox`),
   `eepy-host-ebay` (sidecar, via `integrations/Dockerfile.ebay`),
@@ -1362,14 +1364,17 @@ proxies each `tools/call` to `POST /api/mcp/proxy/{template}/{tool}`):
   integrations/invoiceninja-mcp submodule)
   and `eepy-host-remarkable` (sidecar, via `integrations/Dockerfile.remarkable`
   - built from the integrations/remarkable-mcp submodule)
+  and `eepy-host-outlook` (sidecar, via `integrations/Dockerfile.outlook`
+  - built from the integrations/outlook-mcp submodule; ONE image serves the
+  outlook_personal + outlook_business cards, the mode is per-template env)
   — all sidecars built with the repo root as build context. So every push to
   main refreshes all deployed images.
   - **Seed roll-forward:** `seed_mcp_templates()` in `main.py` updates the
-  existing seeded rows' (all twenty-six seeded specs - happyfox, ebay, portainer,
+  existing seeded rows' (all twenty-eight seeded specs - happyfox, ebay, portainer,
   warden, proxmox, trmm, trmm_exec, clarity, bookstack, cloudflare,
   cloudflare_full, uber, ubereats,
   spotify, mercury, ghost, b2, invoiceninja, homeassistant, elevenlabs, x, zoho,
-  atlassian, immich, google_analytics, remarkable) `runtime`,
+  atlassian, immich, google_analytics, remarkable, outlook_personal, outlook_business) `runtime`,
   `runtime_config`, `config_schema`, `image_tag`, and approval flags on
   **every boot** (idempotent). That is how spec changes reach the live DB —
   pushing a backend change is enough; no manual DB edit needed.

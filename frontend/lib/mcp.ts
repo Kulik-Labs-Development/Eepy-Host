@@ -46,6 +46,8 @@ export const APP_ICONS: Record<string, string> = {
   immich: '/app-icons/immich.png',
   'google-analytics': '/app-icons/google-analytics.png',
   remarkable: '/app-icons/remarkable.png',
+  outlook_personal: '/app-icons/outlook.png',
+  outlook_business: '/app-icons/outlook.png',
 };
 
 export function templateIcon(templateId: string): string | null {

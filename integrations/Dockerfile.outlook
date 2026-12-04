@@ -1,0 +1,44 @@
+# Microsoft Outlook MCP sidecar image (Templates #26a/#26b: outlook_personal +
+# outlook_business).
+#
+# SOURCE OF TRUTH: integrations/outlook-mcp (git submodule ->
+# github.com/Glitch3dPenguin/microsoft-outlook-mcp, pinned at e42d049). This
+# Dockerfile only builds that code into an image; it is NOT where the server
+# code lives.
+#
+# Build context must be the REPO ROOT (CI sets context: ./), so the
+# integrations/outlook-mcp/ paths below resolve to exactly the submodule
+# commit this repo pins.
+#
+# Transport: native streamable-HTTP in stateless mode (--transport http
+# --host 0.0.0.0 --port 8080, path /mcp) - no stdio->HTTP adapter leg (the
+# Google-Analytics posture).
+#
+# ONE image serves BOTH cards: the mode is per-template env
+# (OUTLOOK_MCP_MODE); the per-user client id arrives via env_mapping
+# (AZURE_CLIENT_ID -> OUTLOOK_MCP_PERSONAL_CLIENT_ID /
+# OUTLOOK_MCP_BUSINESS_CLIENT_ID).
+#
+# Auth: device code INSIDE the sidecar (MSAL) - no gateway OAuth leg, no
+# Bearer header. The token cache persists to OUTLOOK_MCP_CACHE_DIR (the
+# sidecar creates the 0700 dir / 0600 file) so a completed device-code login
+# survives sidecar reaps.
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+COPY integrations/outlook-mcp/pyproject.toml integrations/outlook-mcp/README.md integrations/outlook-mcp/LICENSE ./
+COPY integrations/outlook-mcp/src/ ./src/
+
+RUN pip install --no-cache-dir . && \
+    useradd --create-home --uid 10001 appuser
+
+USER appuser
+
+EXPOSE 8080
+
+ENTRYPOINT ["python", "-m", "microsoft_outlook_mcp.main"]
+CMD ["--transport", "http", "--host", "0.0.0.0", "--port", "8080"]

@@ -212,6 +212,21 @@ jobs:
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-google-analytics:latest
           labels: ${{ steps.meta.outputs.labels }}
 
+      - name: Build and push Microsoft Outlook MCP sidecar image
+        # Built from the integrations/outlook-mcp submodule (upstream
+        # Glitch3dPenguin/microsoft-outlook-mcp) so the deployed sidecar
+        # always matches the exact upstream commit this repo pins. ONE image
+        # serves the outlook_personal + outlook_business cards (the mode is
+        # per-template env); native streamable-HTTP on :8080 - no
+        # stdio->HTTP adapter leg.
+        uses: docker/build-push-action@v5
+        with:
+          context: ./
+          file: ./integrations/Dockerfile.outlook
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-outlook:latest
+          labels: ${{ steps.meta.outputs.labels }}
+
       - name: Build and push Immich MCP sidecar image
         # Built from the integrations/immich-mcp submodule (upstream
         # barryw/ImmichMCP, pinned at 9f5bc39 = v3.3.5) so the deployed

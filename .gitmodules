@@ -43,3 +43,6 @@
 [submodule "integrations/remarkable-mcp"]
 	path = integrations/remarkable-mcp
 	url = https://github.com/SamMorrowDrums/remarkable-mcp
+[submodule "integrations/outlook-mcp"]
+	path = integrations/outlook-mcp
+	url = https://github.com/Glitch3dPenguin/microsoft-outlook-mcp.git
