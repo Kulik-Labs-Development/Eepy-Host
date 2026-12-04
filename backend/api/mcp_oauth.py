@@ -773,4 +773,9 @@ async def ensure_fresh_token(user: User, template: MCPTemplate,
             raise HTTPException(status_code=409, detail=_refresh_detail(template)) from exc
         fresh = tokens_to_creds(tokens)
         store_tokens(user.id, template, fresh)
-        return fresh
+        # Return the merged blob, not the token-only dict: every caller
+        # passes this straight to bridge_call, and url-templated sidecars
+        # (Zoho) resolve their endpoint from a non-token field in the
+        # stored credentials (discovery_field). A token-only return left
+        # that env var unset on the first call after every expiry.
+        return {**current, **fresh}

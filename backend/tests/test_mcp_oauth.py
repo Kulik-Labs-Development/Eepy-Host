@@ -398,6 +398,31 @@ def test_ensure_fresh_token_refreshes_and_persists(client, auth_user, oauth_env)
     assert decrypt_credentials(row.credentials_json)["access_token"] == fresh["access_token"]
 
 
+def test_ensure_fresh_token_keeps_non_token_fields_on_refresh(client, auth_user, oauth_env):
+    # Regression: url-templated sidecars (Zoho) resolve their endpoint from a
+    # non-token field (ZOHO_MCP_URL) in the stored credentials. A refresh that
+    # returned the token-only dict left that field out of the bridge's env on
+    # the first call after every token expiry.
+    _clear_config(TEMPLATE_ID, auth_user["username"])
+    _seed_tokens(TEMPLATE_ID, auth_user["username"], {
+        "access_token": "tok-stale",
+        "refresh_token": "rtok-1",
+        "expires_at": str(int(time.time()) - 10),
+        "mcp_url": "https://probe.example-mcp.test",
+    })
+    user = _load_user(auth_user["username"])
+    template = _load_template(TEMPLATE_ID)
+    fresh = asyncio.run(mcp_oauth.ensure_fresh_token(
+        user, template, {"access_token": "tok-stale",
+                         "refresh_token": "rtok-1",
+                         "expires_at": str(int(time.time()) - 10),
+                         "mcp_url": "https://probe.example-mcp.test"}))
+    assert fresh is not None
+    assert fresh["access_token"] != "tok-stale"
+    assert fresh["refresh_token"] == "rtok-1"
+    assert fresh["mcp_url"] == "https://probe.example-mcp.test"
+
+
 def test_ensure_fresh_token_fresh_blob_is_noop(client, auth_user, oauth_env):
     before = REFRESH_STATE["count"]
     _seed_tokens(TEMPLATE_ID, auth_user["username"], {
