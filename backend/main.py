@@ -180,7 +180,7 @@ def seed_mcp_templates():
     Warden #4, Proxmox VE #5, Tactical RMM #6 read-only + #7 read/command,
     Microsoft Clarity #8, BookStack #9, Cloudflare #10 Code Mode + #11 Full
     Endpoint Tools, Spotify #12, Mercury Bank #13, Ghost Blog #14, Backblaze B2 #15,
-    Invoice Ninja #16, ElevenLabs #17, Outlook Personal + Business #18/#19,
+    Invoice Ninja #16, ElevenLabs #17,
     X #20, Zoho #21, Atlassian #22) into the library.
 
     Each integration's MCP server code lives OUTSIDE this backend, in its own
@@ -1894,171 +1894,6 @@ def seed_mcp_templates():
         enabled_global=True,
     )
 
-    # Outlook (personal + business/school) - the ryaker/outlook-mcp sidecar
-    # (m365-mcp, MIT) pinned as a git submodule at integrations/outlook-mcp.
-    # ONE image, TWO template configs, per-user app registration: the tool
-    # layer is upstream as-is (~30 Graph tools: mail, calendar, folders,
-    # rules, OneDrive, Power Automate); the auth leg is Eepy's hosted
-    # per-user OAuth (public PKCE, /common endpoints = the personal + work
-    # union). This is a public open source repo, so nothing platform-side is
-    # baked in: each user registers a FREE app in their own Microsoft
-    # account (personal, or work/school where the tenant allows) with the
-    # Eepy callback as its redirect URI, and pastes the Application
-    # (client) ID into the card (stored encrypted per user). The client ID
-    # rides client_id_field (the X/Spotify shape) for the gateway flow and
-    # the identity env_mapping below into the sidecar env (MS_CLIENT_ID),
-    # so the upstream's own public-client refresh path keeps working. The
-    # entrypoint materializes the upstream's ~/.outlook-mcp-tokens.json
-    # from the injected token env (see integrations/Dockerfile.outlook).
-    # Power Automate tools need a separate flow credential and report an
-    # error until that leg exists (documented, not patched).
-
-    def _outlook_oauth(label: str) -> dict:
-        return {
-            "authorize_endpoint": (
-                "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"
-            ),
-            "token_endpoint": (
-                "https://login.microsoftonline.com/common/oauth2/v2.0/token"
-            ),
-            # Public (PKCE) client, no client_secret. The client_id is PER
-            # USER (client_id_field): it comes from the user's stored
-            # AZURE_CLIENT_ID config field, not from runtime_config (a
-            # shared admin app would bake a platform identifier into a
-            # public repo, and restricted work/school tenants each need
-            # consent in their own directory anyway).
-            "client_id_field": "AZURE_CLIENT_ID",
-            "dcr": False,
-            "scopes": (
-                "offline_access User.Read Mail.Read Mail.ReadWrite Mail.Send "
-                "Calendars.Read Calendars.ReadWrite Files.Read Files.ReadWrite"
-            ),
-            "auth_label": label,
-        }
-
-    def _azure_client_field() -> dict:
-        """The per-user AZURE_CLIENT_ID config field, shared by both
-        Outlook templates (the X/Spotify client_id_field shape)."""
-        return {
-            "type": "string",
-            "label": "Azure App Client ID",
-            "placeholder": "your app's client ID",
-            "help": (
-                "Step-by-step (about two minutes):\n"
-                "1. Open the Azure portal (portal.azure.com) signed in with the "
-                "account this card connects with.\n"
-                "2. Go to App registrations and click New registration.\n"
-                "3. Enter any name you like. Under Supported account types, "
-                "choose 'Personal Microsoft accounts and accounts in any "
-                "organizational directory' - this option is required: our login "
-                "uses the /common endpoint, and single-tenant apps are rejected "
-                "with AADSTS50194.\n"
-                "4. Click Register.\n"
-                "5. Under API permissions, add these Microsoft Graph delegated "
-                "permissions: offline_access, User.Read, Mail.Read, Mail.ReadWrite, "
-                "Mail.Send, Calendars.Read, Calendars.ReadWrite, Files.Read, "
-                "Files.ReadWrite.\n"
-                "6. Under Authentication, Add a platform > Web, enter "
-                "https://api.eepy.host/api/mcp/oauth/callback and click Add.\n"
-                "7. Back on the Overview page, copy the Application (client) ID.\n"
-                "8. Paste that ID here. No client secret needed - it is a public "
-                "client.\n"
-                "Work or school tenants: an IT admin may need to grant admin "
-                "consent (API permissions > Grant admin consent for your tenant), "
-                "or create this app with the same shape and hand you the client ID. "
-                "Personal accounts consent at sign-in."
-            ),
-            "required": True,
-        }
-
-    def _outlook_config_schema() -> dict:
-        return {
-            "category": "Email / Productivity",
-            "type": "object",
-            "properties": {
-                "AZURE_CLIENT_ID": _azure_client_field(),
-            },
-            "required": ["AZURE_CLIENT_ID"],
-        }
-
-    def _outlook_runtime() -> dict:
-        return {
-            "image": "ghcr.io/kulik-labs-development/eepy-host-outlook:latest",
-            "command": ["node", "index.js"],
-            "cwd": "integrations/outlook-mcp",
-            "env": {
-                # Static sidecar env: the scopes are shared (not a
-                # credential). MS_CLIENT_ID is per-user, so it rides the
-                # env_mapping below (AZURE_CLIENT_ID -> MS_CLIENT_ID)
-                # instead - the upstream's own refresh path
-                # (auth/token-storage.js) reads it if the injected token
-                # ever goes stale inside a long-lived sidecar; the gateway
-                # refresh is the primary path (sidecars idle-reap long
-                # before a 60-min token dies).
-                "MS_SCOPES": (
-                    "offline_access User.Read Mail.Read Mail.ReadWrite "
-                    "Mail.Send Calendars.Read Calendars.ReadWrite Files.Read "
-                    "Files.ReadWrite"
-                ),
-            },
-            "subprocess_env": {},
-            "endpoint": "/mcp",
-            "port": "3000",
-            "env_mapping": {
-                # Identity mapping: the user's own app client ID reaches
-                # the sidecar env as MS_CLIENT_ID (the Spotify shape).
-                "AZURE_CLIENT_ID": "MS_CLIENT_ID",
-                "access_token": "OUTLOOK_ACCESS_TOKEN",
-                "refresh_token": "OUTLOOK_REFRESH_TOKEN",
-                "expires_at": "OUTLOOK_EXPIRES_AT",
-            },
-        }
-
-    outlook_personal = MCPTemplate(
-        id="outlook_personal",
-        name="Outlook Personal",
-        repo_url="https://github.com/ryaker/outlook-mcp",
-        description=(
-            "Read and manage your personal Outlook mail, calendar, folders, "
-            "rules, and OneDrive through one hosted connection (the "
-            "ryaker/outlook-mcp tool set, ~30 tools). Bring a free app "
-            "registration from your own personal Microsoft account (portal "
-            "steps on the card, a few minutes), then sign in in the browser "
-            "(OAuth authorization code + PKCE) - no IT admin. Tokens stay "
-            "encrypted at rest and refresh automatically."
-        ),
-        config_schema=_outlook_config_schema(),
-        image_tag="ghcr.io/kulik-labs-development/eepy-host-outlook",
-        runtime="mcp-server",
-        runtime_config={**_outlook_runtime(), "oauth": _outlook_oauth("Outlook Personal")},
-        approved_by_admin=True,
-        enabled_global=True,
-    )
-
-    outlook_business = MCPTemplate(
-        id="outlook_business",
-        name="Outlook Business/School",
-        repo_url="https://github.com/ryaker/outlook-mcp",
-        description=(
-            "Read and manage your work or school Outlook mail, calendar, "
-            "folders, rules, and OneDrive through one hosted connection (the "
-            "ryaker/outlook-mcp tool set, ~30 tools). Bring a free app "
-            "registration from your work or school Microsoft account (portal "
-            "steps on the card) and sign in in the browser (OAuth "
-            "authorization code + PKCE). In permissive tenants this is fully "
-            "self-serve; in restricted tenants your IT admin creates the app "
-            "once (the ceiling for any delegated Graph app), and users "
-            "self-serve from there. Power Automate tools need a separate "
-            "flow credential and report an error until that leg exists."
-        ),
-        config_schema=_outlook_config_schema(),
-        image_tag="ghcr.io/kulik-labs-development/eepy-host-outlook",
-        runtime="mcp-server",
-        runtime_config={**_outlook_runtime(), "oauth": _outlook_oauth("Outlook Business/School")},
-        approved_by_admin=True,
-        enabled_global=True,
-    )
-
     # Spotify — the marcelmarais/spotify-mcp-server sidecar: 30 tools over
     # the user's OWN Spotify account (playback control, queue, search,
     # playlists, library, recently played, top artists/tracks). Spotify has
@@ -3037,7 +2872,7 @@ def seed_mcp_templates():
     db = SessionLocal()
     try:
         for spec in (happyfox, ebay, portainer, warden, proxmox, trmm, trmm_exec, clarity, bookstack,
-                    cloudflare, cloudflare_full, uber, ubereats, outlook_personal, outlook_business,
+                    cloudflare, cloudflare_full, uber, ubereats,
                     spotify, mercury, ghost, b2,
                     invoiceninja,
                     homeassistant,

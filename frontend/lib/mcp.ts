@@ -33,8 +33,6 @@ export const APP_ICONS: Record<string, string> = {
   'cloudflare-full': '/app-icons/cloudflare.png',
   uber: '/app-icons/uber.png',
   ubereats: '/app-icons/ubereats.png',
-  outlook_personal: '/app-icons/outlook.png',
-  outlook_business: '/app-icons/outlook.png',
   spotify: '/app-icons/spotify.png',
   mercury: '/app-icons/mercury.png',
   ghost: '/app-icons/ghost.png',

@@ -380,26 +380,7 @@ docker container in production), short-lived and idle-reaped.
   consent round trip - E2E RAN 11-30: consent + token exchange verified
   live, admin discovery returned 72 tools (all ConvAI agents_*), the first
   tools/call 403'd on the missing convai scope (fixed same day, above).
- - Outlook Personal + Outlook Business/School are Templates #18/#19, same
-  modular pattern from the integrations/outlook-mcp git submodule
-  (github.com/e3ndr-agent/outlook-mcp, a fork of ryaker/outlook-mcp (m365-mcp, MIT; carries the 12-03 nested-folder fix: slash-path resolution + paginated full-depth child listings)) — ONE image
-  (eepy-host-outlook, node:22-alpine + pinned supergateway 3.4.3
-  stdio->streamable-HTTP adapter on :3000 /mcp, the Clarity pattern), TWO
-  template configs (the card is seed config, not a code path); hosted
-  per-user OAuth replaces the upstream's desktop auth (the entrypoint
-  materializes ~/.outlook-mcp-tokens.json from the injected token env, see
-  Dockerfile.outlook); /common v2.0 endpoints = personal+work union; the
-  client_id is PER USER (client_id_field AZURE_CLIENT_ID, the X/Spotify
-  shape): each user registers a FREE public-PKCE app in their own
-  Microsoft account (personal, or work/school - restricted tenants need a
-  one-time IT-admin app creation) with the Eepy callback as redirect URI
-  and pastes the Application (client) ID into the card (this is a public
-  open source repo, so nothing platform-side is baked in - no stack env);
-  the ID also rides the identity env_mapping into the sidecar env as
-  MS_CLIENT_ID (the upstream refresh path); ~30 Graph tools upstream
-  as-is (zero fork); Power
-  Automate tools error until a flow-credential leg exists (documented,
-  not patched). Test: backend/tests/test_mcp_outlook.py.
+ - Outlook Personal + Outlook Business/School (Templates #18/#19) - REMOVED 12-03: the upstream ryaker/outlook-mcp is unlicensed (ARR) and the e3ndr-agent fork was deleted; cleanroom rebuild in flight as github.com/Glitch3dPenguin/microsoft-outlook-mcp. The app icon (frontend/public/app-icons/outlook.png) is kept for the successor sidecar.
  - X (Twitter) is Template #20, the first of the shared hosted remote-MCP
   class: the bridge's url instance kind + the hosted per-user OAuth layer
   (no new mechanism, no sidecar, no submodule). X's own hosted MCP server
@@ -707,11 +688,6 @@ docker container in production), short-lived and idle-reaped.
 │   │                         #    Python/FastMCP server; mcp 1.x pinned upstream)
 │   ├── Dockerfile.invoiceninja # (node:20-alpine; npm ci + tsc build of the
 │   │                         #    submodule; streamable-HTTP on :8000 at /mcp)
-│   ├── Dockerfile.outlook    #   (node:22-alpine; npm ci of the submodule;
-│   │                         #    wraps the stdio-only upstream with the
-│   │                         #    pinned supergateway stdio->streamable-HTTP
-│   │                         #    adapter on :3000 - ONE image, both
-│   │                         #    Outlook templates)
 
 │   ├── Dockerfile.remarkable #   (python:3.12-slim; pip-installs the submodule;
 │   │                         #    native streamable-HTTP on :8000; HEALTHCHECK;
@@ -728,7 +704,6 @@ docker container in production), short-lived and idle-reaped.
 │   ├── spotify-mcp/          # GIT SUBMODULE → marcelmarais/spotify-mcp-server
 │   ├── ghost-blog-mcp/       # GIT SUBMODULE → Glitch3dPenguin/ghost-blog-mcp
 │   ├── invoiceninja-mcp/     # GIT SUBMODULE → Glitch3dPenguin/Invoice-Ninja-MCP
-│   ├── outlook-mcp/          # GIT SUBMODULE → e3ndr-agent/outlook-mcp (fork of ryaker/outlook-mcp, m365-mcp)
 │   └── remarkable-mcp/       # GIT SUBMODULE → SamMorrowDrums/remarkable-mcp
 └── assets/
 ```
@@ -1319,7 +1294,7 @@ proxies each `tools/call` to `POST /api/mcp/proxy/{template}/{tool}`):
     (NotImplementedError)"). Pass `loop="asyncio"` to every test uvicorn
     Config (see `test_http_sidecar_headers_reach_the_upstream_server`).
 
-7. **Supergateway's `--stdio` command must arrive as ONE argv word.** The CLI reads exactly the next token after `--stdio` (yargs), so a multi-word command must be a single argv element: exec-form `CMD ["supergateway", "--stdio", "node dist/index.js", ...]` (the Dockerfile.clarity pattern), or quoted in a shell-form entrypoint: `exec supergateway --stdio "node index.js" ...`. Unquoted in `sh -c` (the 12-02 Dockerfile.outlook bug), sh word-splits and supergateway spawns a bare `node` REPL that evaluates the JSON-RPC as a syntax error on its swallowed stderr and never answers → 60s bridge handshake timeout with ZERO container-log evidence. Verified 12-02 by in-container A/B (two words = 13-byte keepalive + silence; one word = full initialize round trip).
+7. **Supergateway's `--stdio` command must arrive as ONE argv word.** The CLI reads exactly the next token after `--stdio` (yargs), so a multi-word command must be a single argv element: exec-form `CMD ["supergateway", "--stdio", "node dist/index.js", ...]` (the Dockerfile.clarity pattern), or quoted in a shell-form entrypoint: `exec supergateway --stdio "node index.js" ...`. Unquoted in `sh -c` (a 12-02 sidecar entrypoint bug), sh word-splits and supergateway spawns a bare `node` REPL that evaluates the JSON-RPC as a syntax error on its swallowed stderr and never answers → 60s bridge handshake timeout with ZERO container-log evidence. Verified 12-02 by in-container A/B (two words = 13-byte keepalive + silence; one word = full initialize round trip).
 
 ## Code Style Guidelines
 
@@ -1385,17 +1360,14 @@ proxies each `tools/call` to `POST /api/mcp/proxy/{template}/{tool}`):
   and `eepy-host-invoiceninja` (sidecar, via
   `integrations/Dockerfile.invoiceninja` — built from the
   integrations/invoiceninja-mcp submodule)
-  and `eepy-host-outlook` (sidecar, via `integrations/Dockerfile.outlook`
-  - built from the integrations/outlook-mcp submodule; ONE image serves
-  BOTH the outlook_personal and outlook_business templates)
   and `eepy-host-remarkable` (sidecar, via `integrations/Dockerfile.remarkable`
   - built from the integrations/remarkable-mcp submodule)
   — all sidecars built with the repo root as build context. So every push to
   main refreshes all deployed images.
   - **Seed roll-forward:** `seed_mcp_templates()` in `main.py` updates the
-  existing seeded rows' (all twenty-eight seeded specs - happyfox, ebay, portainer,
+  existing seeded rows' (all twenty-six seeded specs - happyfox, ebay, portainer,
   warden, proxmox, trmm, trmm_exec, clarity, bookstack, cloudflare,
-  cloudflare_full, uber, ubereats, outlook_personal, outlook_business,
+  cloudflare_full, uber, ubereats,
   spotify, mercury, ghost, b2, invoiceninja, homeassistant, elevenlabs, x, zoho,
   atlassian, immich, google_analytics, remarkable) `runtime`,
   `runtime_config`, `config_schema`, `image_tag`, and approval flags on
