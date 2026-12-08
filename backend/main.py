@@ -2881,6 +2881,13 @@ def seed_mcp_templates():
                 # config) rides env into the mode-specific client-id var the
                 # sidecar reads.
                 "env_mapping": {"AZURE_CLIENT_ID": client_env_var},
+                # The MSAL token-cache dir on a docker NAMED VOLUME (the bridge
+                # mounts it when cache_dir is set): a completed device-code
+                # login must survive sidecar reaps.
+                "cache_dir": "/home/appuser/.cache/microsoft-outlook-mcp",
+                # authenticate blocks minutes on the user's browser approval:
+                # long read timeout, and the reaper stays off while it runs.
+                "long_running_tools": ["authenticate"],
                 # NO headers / NO generated_secrets: there is no Bearer gate -
                 # auth is the in-sidecar device-code login.
                 # Read-only probe for POST /config/{id}/test: check-auth-status

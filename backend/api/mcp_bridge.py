@@ -92,6 +92,10 @@ DOCKER_HOST_URL = os.getenv("EEPY_MCP_DOCKER_HOST", "127.0.0.1")
 IDLE_TIMEOUT_S = float(os.getenv("EEPY_MCP_INSTANCE_IDLE_TIMEOUT", "300"))
 STARTUP_TIMEOUT_S = float(os.getenv("EEPY_MCP_INSTANCE_STARTUP_TIMEOUT", "60"))
 CALL_TIMEOUT_S = float(os.getenv("EEPY_MCP_INSTANCE_CALL_TIMEOUT", "60"))
+# Blocking calls declared in a template's runtime_config ``long_running_tools``
+# (a device-code ``authenticate`` waits minutes on the user's browser
+# approval) read this instead of CALL_TIMEOUT_S.
+LONG_CALL_TIMEOUT_S = float(os.getenv("EEPY_MCP_INSTANCE_LONG_CALL_TIMEOUT", "1600"))
 REAPER_INTERVAL_S = float(os.getenv("EEPY_MCP_INSTANCE_REAPER_INTERVAL", "30"))
 # How long to wait (after the container reports "running") for the sidecar's
 # port to actually accept TCP connections — the app inside can still be
@@ -159,6 +163,14 @@ def key_for(user_id: int, template_id: str, credentials: dict[str, Any]) -> str:
     for k in sorted(credentials):
         raw += f"{k}={credentials[k]};"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def cache_volume_name(key: str) -> str:
+    """Named volume backing a template's runtime_config ``cache_dir``
+    (token-cache class, e.g. the outlook MSAL cache): docker auto-creates it
+    at spawn, it survives sidecar reaps and deaths on purpose, and it is
+    deleted only when the owning config is deleted (kill_instances_for_user)."""
+    return f"eepy-cache-{key[:12]}"
 
 
 def _credential_mapping(runtime_cfg: dict[str, Any]) -> dict[str, Any]:
@@ -310,6 +322,7 @@ class Instance:
     ephemeral: bool = False
     created_at: float = field(default_factory=time.time)
     last_used: float = field(default_factory=time.time)
+    in_flight: int = 0  # calls being served right now; the reaper skips >0
 
 
 _REGISTRY: dict[str, Instance] = {}
@@ -792,6 +805,13 @@ def _spawn_docker(template: MCPTemplate, key: str, env: dict[str, str],
             "restart_policy": {"Name": "no"},
             **_sidecar_run_kwargs(cfg),
         }
+        cache_dir = cfg.get("cache_dir")
+        if cache_dir:
+            # Named volume (docker auto-creates it): token-cache-class files
+            # must survive sidecar reaps so a completed login outlives the
+            # idle timeout. The volume dies only with the owning config.
+            run_kwargs["volumes"] = {cache_volume_name(key):
+                                     {"bind": str(cache_dir), "mode": "rw"}}
         if network:
             # Attach to the backend's docker network and dial the container
             # directly (IP resolved below). No host port is published: the
@@ -1102,6 +1122,12 @@ def kill_instances_for_user(user_id: int, template_id: str) -> int:
         if inst.user_id == user_id and inst.template_id == template_id:
             with contextlib.suppress(Exception):
                 kill_instance(key)
+            if inst.kind == "docker":
+                # The cache_dir volume (token-cache class) survives reaps by
+                # design; with the config gone the token store goes with it.
+                # 404 for templates without a cache_dir: suppressed.
+                with contextlib.suppress(Exception):
+                    _docker_client().volumes.get(cache_volume_name(key)).remove(force=True)
             killed += 1
     if killed:
         logger.info(f"mcp-bridge: killed {killed} sidecar(s) for {template_id} (user config deleted)")
@@ -1110,8 +1136,10 @@ def kill_instances_for_user(user_id: int, template_id: str) -> int:
 
 def reap_idle_instances() -> int:
     now = time.time()
+    # in_flight > 0 = a call is being served right now (a blocking device-code
+    # auth can wait minutes on the user's browser approval): never reap it.
     victims = [k for k, i in _REGISTRY.items()
-               if not i.ephemeral and (now - i.last_used) > IDLE_TIMEOUT_S]
+               if not i.ephemeral and i.in_flight == 0 and (now - i.last_used) > IDLE_TIMEOUT_S]
     for k in victims:
         with contextlib.suppress(Exception):
             kill_instance(k)
@@ -1186,10 +1214,26 @@ async def bridge_call(user: User, template: MCPTemplate, credentials: dict[str, 
 
     The sidecar itself stays in the registry for reuse (idle-reaped later); the
     MCP session is short-lived per call. Returns (data, is_error).
+
+    in_flight keeps the idle reaper off the sidecar for the call's duration:
+    a blocking device-code ``authenticate`` waits minutes on the user's
+    browser approval and must not be reaped mid-flow.
     """
     inst = await acquire_instance(user, template, credentials)
+    cfg = _runtime_config(template)
+    long_running = tool_name in {str(t) for t in (cfg.get("long_running_tools") or [])}
+    inst.in_flight += 1
     try:
-        sess = await open_session(inst)
+        return await _bridge_call_on(inst, tool_name, arguments, long_running)
+    finally:
+        inst.in_flight = max(0, inst.in_flight - 1)
+
+
+async def _bridge_call_on(inst: Instance, tool_name: str, arguments: dict[str, Any],
+                          long_running: bool = False) -> tuple[Any, bool]:
+    timeout = LONG_CALL_TIMEOUT_S if long_running else CALL_TIMEOUT_S
+    try:
+        sess = await open_session(inst, read_timeout=timeout)
     except Exception as exc:
         # Sidecar died or cannot handshake: capture its own output (docker:
         # container logs BEFORE the kill removes the container; subprocess:
@@ -1216,7 +1260,8 @@ async def bridge_call(user: User, template: MCPTemplate, credentials: dict[str, 
         raise BridgeError(msg[:2000]) from exc
     try:
         try:
-            data, is_error = await call_tool(sess.session, tool_name, arguments)
+            data, is_error = await call_tool(sess.session, tool_name, arguments,
+                                             timeout=timeout)
         except Exception as exc:
             # MCP protocol error from the server (e.g. unknown tool). The
             # message is part of the protocol, not a user secret - safe to pass
@@ -1254,7 +1299,7 @@ class McpSession:
                 await self._client.aclose()
 
 
-async def open_session(inst: Instance) -> McpSession:
+async def open_session(inst: Instance, read_timeout: float = 300.0) -> McpSession:
     """Open a fresh MCP session (initialize) against a running sidecar."""
     from contextlib import AsyncExitStack
 
@@ -1296,7 +1341,7 @@ async def open_session(inst: Instance) -> McpSession:
             http_client = httpx.AsyncClient(
                 headers=inst.headers or {},
                 follow_redirects=False,
-                timeout=httpx.Timeout(30.0, read=300.0),
+                timeout=httpx.Timeout(30.0, read=read_timeout),
             )
             streams = await stack.enter_async_context(
                 streamable_http_client(inst.url, http_client=http_client))
@@ -1361,10 +1406,11 @@ async def list_tools(session: Any) -> list[dict[str, Any]]:
     ]
 
 
-async def call_tool(session: Any, tool_name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
+async def call_tool(session: Any, tool_name: str, arguments: dict[str, Any],
+                    timeout: float | None = None) -> tuple[Any, bool]:
     """Returns (data, is_error). ``data`` is the joined text of the result."""
     res = await asyncio.wait_for(session.call_tool(tool_name, arguments or {}),
-                                 timeout=CALL_TIMEOUT_S)
+                                 timeout=timeout or CALL_TIMEOUT_S)
     parts: list[str] = []
     for block in res.content or []:
         text = getattr(block, "text", None)

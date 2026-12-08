@@ -1977,3 +1977,83 @@ def test_real_clarity_submodule_subprocess_path(client, auth_user):
     finally:
         from api import mcp_bridge
         mcp_bridge.shutdown_all_instances()
+
+def test_reaper_skips_in_flight_sidecar(client):
+    """A sidecar serving a call right now (a blocking device-code auth waits
+    minutes on the user's browser approval) must survive an idle-reap pass."""
+    import time as _time
+
+    from api import mcp_bridge
+
+    inst = mcp_bridge.Instance(key="f" * 32, kind="subprocess", ephemeral=False,
+                               created_at=_time.time() - 1000,
+                               last_used=_time.time() - 1000, in_flight=1)
+    key = inst.key
+    mcp_bridge._REGISTRY[key] = inst
+    old = mcp_bridge.IDLE_TIMEOUT_S
+    try:
+        mcp_bridge.IDLE_TIMEOUT_S = 0.0
+        # The registry may hold other tests' instances: assert on this
+        # instance's fate, not the victim count.
+        mcp_bridge.reap_idle_instances()
+        assert key in mcp_bridge._REGISTRY
+        inst.in_flight = 0
+        mcp_bridge.reap_idle_instances()
+        assert key not in mcp_bridge._REGISTRY
+    finally:
+        mcp_bridge.IDLE_TIMEOUT_S = old
+        mcp_bridge._REGISTRY.pop(key, None)
+
+
+def test_cache_volume_name_shape():
+    from api import mcp_bridge
+
+    assert mcp_bridge.cache_volume_name("0123456789abcdef") == "eepy-cache-0123456789ab"
+
+
+def test_long_running_tool_gets_long_timeout():
+    """long_running_tools ride LONG_CALL_TIMEOUT_S (the call read timeout and
+    the session httpx read); normal tools keep CALL_TIMEOUT_S."""
+    import asyncio
+    import unittest.mock
+    from types import SimpleNamespace
+
+    from api import mcp_bridge
+
+    holder = {}
+
+    class _FakeSession:
+        async def call_tool(self, name, arguments):
+            await asyncio.sleep(0.3)
+            return SimpleNamespace(content=[], isError=False)
+
+        async def close(self):
+            pass
+
+    async def _fake_open(inst, read_timeout=300.0):
+        holder["read_timeout"] = read_timeout
+        return mcp_bridge.McpSession(kind="http", url="http://x",
+                                     session=_FakeSession())
+
+    async def _drive() -> dict:
+        out = {}
+        with unittest.mock.patch.object(mcp_bridge, "open_session", _fake_open), \
+             unittest.mock.patch.object(mcp_bridge, "CALL_TIMEOUT_S", 0.1), \
+             unittest.mock.patch.object(mcp_bridge, "LONG_CALL_TIMEOUT_S", 5.0):
+            inst = mcp_bridge.Instance(key="e" * 32, kind="http", url="http://x",
+                                       ephemeral=True)
+            with pytest.raises(mcp_bridge.BridgeError, match="rejected"):
+                await mcp_bridge._bridge_call_on(inst, "normal_tool", {})
+            out["normal_read"] = holder["read_timeout"]
+            data, is_err = await mcp_bridge._bridge_call_on(
+                inst, "authenticate", {}, long_running=True)
+            out["long_read"] = holder["read_timeout"]
+            out["data"] = data
+            out["is_err"] = is_err
+        return out
+
+    out = asyncio.run(_drive())
+    assert out["normal_read"] == 0.1
+    assert out["long_read"] == 5.0
+    assert out["is_err"] is False
+

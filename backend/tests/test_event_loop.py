@@ -57,8 +57,15 @@ def test_bridge_async_entry_points_offload_blocking_work():
     regression to a direct blocking call fails the suite."""
     from api import mcp_bridge
 
+    # bridge_call is a thin in_flight wrapper around _bridge_call_on: the
+    # pair carries the call path, so the offload guard checks both together.
+    bridge_pair = (inspect.getsource(mcp_bridge.bridge_call)
+                   + inspect.getsource(mcp_bridge._bridge_call_on))
+    assert "to_thread" in bridge_pair, (
+        "bridge_call must offload blocking work via asyncio.to_thread")
+
     for fn in (mcp_bridge.spawn_instance, mcp_bridge.acquire_instance,
-               mcp_bridge.bridge_call, mcp_bridge.discover_tools_for_template):
+               mcp_bridge.discover_tools_for_template):
         src = inspect.getsource(fn)
         assert "to_thread" in src, f"{fn.__name__} must offload blocking work via asyncio.to_thread"
 
