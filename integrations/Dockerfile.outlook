@@ -22,7 +22,11 @@
 # Auth: device code INSIDE the sidecar (MSAL) - no gateway OAuth leg, no
 # Bearer header. The token cache persists to OUTLOOK_MCP_CACHE_DIR (the
 # sidecar creates the 0700 dir / 0600 file) so a completed device-code login
-# survives sidecar reaps.
+# survives sidecar reaps. The cache dir must be PRE-CREATED and appuser-owned
+# in the image: when the bridge mounts it as a docker named volume, an empty
+# volume inherits its ownership from the image - a missing dir makes docker
+# create it root-owned, and the sidecar (uid 10001) then fails with EPERM on
+# its startup chmod (12-08).
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -34,7 +38,9 @@ COPY integrations/outlook-mcp/pyproject.toml integrations/outlook-mcp/README.md 
 COPY integrations/outlook-mcp/src/ ./src/
 
 RUN pip install --no-cache-dir . && \
-    useradd --create-home --uid 10001 appuser
+    useradd --create-home --uid 10001 appuser && \
+    mkdir -p /home/appuser/.cache/microsoft-outlook-mcp && \
+    chown 10001:10001 /home/appuser/.cache /home/appuser/.cache/microsoft-outlook-mcp
 
 USER appuser
 
