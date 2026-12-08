@@ -48,6 +48,7 @@ export const APP_ICONS: Record<string, string> = {
   remarkable: '/app-icons/remarkable.png',
   outlook_personal: '/app-icons/outlook.png',
   outlook_business: '/app-icons/outlook.png',
+  outlook_business_employee: '/app-icons/outlook.png',
 };
 
 export function templateIcon(templateId: string): string | null {
