@@ -2,7 +2,7 @@
 # outlook_business).
 #
 # SOURCE OF TRUTH: integrations/outlook-mcp (git submodule ->
-# github.com/Glitch3dPenguin/microsoft-outlook-mcp, pinned at e42d049). This
+# github.com/Glitch3dPenguin/microsoft-outlook-mcp, pinned at 70a5efd). This
 # Dockerfile only builds that code into an image; it is NOT where the server
 # code lives.
 #

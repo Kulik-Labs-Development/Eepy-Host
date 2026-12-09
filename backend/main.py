@@ -2769,7 +2769,7 @@ def seed_mcp_templates():
 
     # Outlook (Template #26, two cards): the cleanroom rebuild of the 12-03
     # outlook-mcp (github.com/Glitch3dPenguin/microsoft-outlook-mcp, pinned
-    # submodule integrations/outlook-mcp @ e42d049). Python/mcp 2.x, 34 tools
+    # submodule integrations/outlook-mcp @ 70a5efd). Python/mcp 2.x, 34 tools
     # across Outlook email, calendar, and OneDrive; native streamable-HTTP in
     # stateless mode on :8080 at /mcp (--transport http) - no stdio->HTTP
     # adapter leg (the Google-Analytics posture). ONE image serves both cards;
