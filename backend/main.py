@@ -2798,7 +2798,17 @@ def seed_mcp_templates():
         "onedrive-create-folder", "onedrive-delete",
     ]
 
-    def _outlook_spec(card_id, card_name, mode, client_env_var, account_blurb):
+    def _outlook_spec(card_id, card_name, mode, client_env_var, account_blurb,
+                      setup_blurb=None, client_field=None):
+        # The setup sentence and the client-id field are overridable so
+        # a card can share the exact per-user mechanism with a different
+        # audience (the employee card: the Microsoft app is registered by
+        # the user's organization's IT admin, not by the user).
+        setup_blurb = setup_blurb or (
+            "register a free app in your own Azure directory (steps "
+            "on the card), paste the client ID, then approve the "
+            "Microsoft device code the first time you connect. "
+        )
         return MCPTemplate(
             id=card_id,
             name=card_name,
@@ -2811,16 +2821,14 @@ def seed_mcp_templates():
                 "send, drafts, folders, rules, attachments), calendar "
                 "(events, availability, decline, cancel), and OneDrive "
                 "(list, search, download, upload, share, folders). Setup: "
-                "register a free app in your own Azure directory (steps "
-                "on the card), paste the client ID, then approve the "
-                "Microsoft device code the first time you connect. "
+                f"{setup_blurb}"
                 "Tokens stay encrypted at rest."
             ),
             config_schema={
                 "category": "Email",
                 "type": "object",
                 "properties": {
-                    "AZURE_CLIENT_ID": {
+                    "AZURE_CLIENT_ID": client_field or {
                         "type": "string",
                         "label": "Azure app client ID",
                         "placeholder": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
@@ -2914,81 +2922,48 @@ def seed_mcp_templates():
         "for your work or school account")
 
     # Outlook employee card (third card, same image): the same device-code
-    # flow as outlook_business, but the client id is the EEPY PLATFORM APP -
-    # one multi-tenant registration in the tenant representing Eepy (public
-    # client, no secret) - instead of a per-user Azure registration. The
-    # operator deploys the platform client id in the instance env; the card
-    # stays hidden (seeded not-approved, the Uber env-gate pattern) until it
-    # is set, so the public repo ships with no default and no hardcoded id.
-    # The sidecar needs no change: business mode + the sidecar's
+    # flow and the same per-user mechanism as outlook_business, aimed at the
+    # employee - the Microsoft app is registered by the user's ORGANIZATION
+    # (their IT admin), and the user pastes the client ID their IT admin
+    # hands them. Per-user config in the eepy UI, fully independent per
+    # user (Max 12-08): no universal/platform setting, no tenancy env, no
+    # Eepy app registration. Only the help text differs from the business
+    # card. The sidecar needs no change: business mode + the sidecar's
     # OUTLOOK_MCP_BUSINESS_TENANT default ("common") signs the employee in
     # through their own org, and their Entra consent policy decides
-    # (allowed = done; restricted = their IT admin gets the consent request).
-    _OUTLOOK_PLATFORM_CLIENT_ID = os.getenv("OUTLOOK_MCP_PLATFORM_CLIENT_ID", "").strip()
-
-    outlook_business_employee = MCPTemplate(
-        id="outlook_business_employee",
-        name="Outlook (Work or School, Employee)",
-        repo_url="https://github.com/Glitch3dPenguin/microsoft-outlook-mcp",
-        description=(
-            "Read, send, and organize your work or school Microsoft 365 "
-            "surface through one hosted connection: no app registration, "
-            "nothing to paste. Hit connect, approve the Microsoft device "
-            "code with your work or school account, and you are done - 34 "
-            "tools across Outlook email (list, search, read, send, drafts, "
-            "folders, rules, attachments), calendar (events, availability, "
-            "decline, cancel), and OneDrive (list, search, download, upload, "
-            "share, folders). If your organization restricts third-party "
-            "apps, your IT admin receives a consent request to approve from "
-            "the admin center. Tokens stay encrypted at rest."
+    # (allowed = done; restricted = their IT admin gets the consent
+    # request). Delegated scopes + per-user device code + per-user
+    # encrypted token = a user only ever reaches their own signed-in
+    # account.
+    outlook_business_employee = _outlook_spec(
+        "outlook_business_employee", "Outlook (Work or School, Employee)",
+        "business", "OUTLOOK_MCP_BUSINESS_CLIENT_ID",
+        "for your work or school account, with the app your organization "
+        "registered",
+        setup_blurb=(
+            "your organization registered the Microsoft app for you - paste "
+            "the client ID your IT admin gives you (see the field help), "
+            "then approve the Microsoft device code the first time you "
+            "connect. "
         ),
-        # Zero config fields: the client id is the instance-level platform
-        # app, not per-user (the fieldless form posture the Uber card uses).
-        config_schema={
-            "category": "Email",
-            "type": "object",
-            "properties": {},
-            "required": [],
+        client_field={
+            "type": "string",
+            "label": "Microsoft app client ID (from your IT admin)",
+            "placeholder": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+            "help": (
+                "Ask your IT admin for the client ID of the Microsoft app "
+                "your organization registered (the Application (client) ID "
+                "on its Overview page in Azure) and paste it here. On first "
+                "connect, eepy shows a Microsoft device code - open "
+                "https://microsoft.com/devicelogin, enter the code, and "
+                "sign in with your work or school account to approve it. If "
+                "your organization restricts third-party apps, your IT "
+                "admin receives a consent request to approve from the admin "
+                "center. Your token stays encrypted and per-user: only the "
+                "account you sign in with is ever reachable."
+            ),
+            "required": True,
         },
-        image_tag="ghcr.io/kulik-labs-development/eepy-host-outlook",
-        runtime="mcp-server",
-        runtime_config={
-            "image": "ghcr.io/kulik-labs-development/eepy-host-outlook:latest",
-            "command": ["python", "-m", "microsoft_outlook_mcp.main"],
-            "cwd": "integrations/outlook-mcp",
-            # Static env: the card mode, the platform client id from the
-            # instance env (read at seed time; the boot seed re-reads it on
-            # every redeploy), and the persistent MSAL token-cache location.
-            "env": {
-                "OUTLOOK_MCP_MODE": "business",
-                "OUTLOOK_MCP_BUSINESS_CLIENT_ID": _OUTLOOK_PLATFORM_CLIENT_ID,
-                "OUTLOOK_MCP_CACHE_DIR": "/home/appuser/.cache/microsoft-outlook-mcp",
-            },
-            "endpoint": "/mcp",
-            "port": "8080",
-            # NO env_mapping: the client id is the platform app, not a
-            # per-user field.
-            # The MSAL token-cache dir on a docker NAMED VOLUME (the bridge
-            # mounts it when cache_dir is set): a completed device-code
-            # login must survive sidecar reaps.
-            "cache_dir": "/home/appuser/.cache/microsoft-outlook-mcp",
-            # authenticate blocks minutes on the user's browser approval:
-            # long read timeout, and the reaper stays off while it runs.
-            "long_running_tools": ["authenticate"],
-            # NO headers / NO generated_secrets: there is no Bearer gate -
-            # auth is the in-sidecar device-code login.
-            # Read-only probe for POST /config/{id}/test: check-auth-status
-            # reports the login state, so a missing or incomplete
-            # device-code login fails the dashboard test loudly instead of
-            # silently passing.
-            "test_tool": {"name": "check-auth-status", "arguments": {}},
-            "tool_names": _OUTLOOK_TOOLS,
-        },
-        # Env gate (the Uber pattern): hidden until the operator deploys the
-        # platform client id in the instance env; the boot seed overwrites
-        # the approval flag on every boot, so the gate rolls both ways.
-        approved_by_admin=bool(_OUTLOOK_PLATFORM_CLIENT_ID),
-        enabled_global=True,
     )
 
     # reMarkable (Template #25): the SamMorrowDrums/remarkable-mcp sidecar (pinned

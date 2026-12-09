@@ -5,14 +5,14 @@ outlook_business_employee): the cleanroom rebuild of the 12-03 outlook-mcp
 (pinned submodule integrations/outlook-mcp @ e42d049) is a Python/mcp 2.x
 native streamable-HTTP MCP server (stateless, :8080/mcp). Auth is device
 code INSIDE the sidecar (MSAL): no gateway oauth section, no Bearer header,
-no generated secrets. The personal/business cards carry the per-user Azure
-client id via env_mapping into the mode-specific client-id env var; the
-employee card is fieldless and rides the instance-level platform app
-(OUTLOOK_MCP_PLATFORM_CLIENT_ID env, seeded into
-OUTLOOK_MCP_BUSINESS_CLIENT_ID at seed time) - hidden until that env is
-set (the Uber env-gate pattern: no platform id in the test env -> seeded
-but not approved). No network calls in these tests: the seed shape is read
-from the test DB.
+no generated secrets. All three cards are PER-USER: the Azure client id is
+a user config field (AZURE_CLIENT_ID) that rides env_mapping into the
+mode-specific client-id env var. The employee card (Max + Alex 12-08: every
+connection self-serve per user in the eepy UI, no universal/env/superuser
+setting) shares the business card's mechanism exactly - the app is
+registered by the user's organization's IT admin and the user pastes the
+client ID they are given; only the help text differs. No network calls in
+these tests: the seed shape is read from the test DB.
 """
 from models.mcp_models import MCPTemplate
 
@@ -54,17 +54,14 @@ def test_outlook_cards_seeded(client):
     p = _template(PERSONAL_ID)
     b = _template(BUSINESS_ID)
     e = _template(EMPLOYEE_ID)
-    for t in (p, b):
+    for t in (p, b, e):
+        # All three cards are per-user self-serve: no gate (a per-user
+        # connection needs no tenancy secret).
         assert t.approved_by_admin
         assert t.enabled_global
         assert t.repo_url == REPO_URL
     assert p.name == "Outlook (Personal)"
     assert b.name == "Outlook (Work or School)"
-    # No OUTLOOK_MCP_PLATFORM_CLIENT_ID in the test env -> the employee
-    # card is seeded but hidden (the Uber env-gate pattern).
-    assert e.approved_by_admin is False
-    assert e.enabled_global
-    assert e.repo_url == REPO_URL
     assert e.name == "Outlook (Work or School, Employee)"
 
 
@@ -96,9 +93,8 @@ def test_outlook_shapes(client):
         # The full 34-tool surface.
         assert rc["tool_names"] == EXPECTED_TOOLS
 
-    # Employee card: same image and surface, but the client id is the
-    # instance-level platform app (static env, empty in the test env) and
-    # there is no per-user field to map.
+    # Employee card: the business card's mechanism (per-user client id via
+    # env_mapping, no static client id env) with employee-facing text.
     e = _template(EMPLOYEE_ID)
     assert e.runtime == "mcp-server"
     assert e.image_tag == IMAGE.rsplit(":latest", 1)[0]
@@ -110,10 +106,10 @@ def test_outlook_shapes(client):
     assert rc["port"] == "8080"
     assert rc["env"] == {
         "OUTLOOK_MCP_MODE": "business",
-        "OUTLOOK_MCP_BUSINESS_CLIENT_ID": "",  # platform env unset in tests
         "OUTLOOK_MCP_CACHE_DIR": CACHE_DIR,
     }
-    assert "env_mapping" not in rc
+    assert rc["env_mapping"] == {CLIENT_FIELD: "OUTLOOK_MCP_BUSINESS_CLIENT_ID"}
+    assert "env_mapping" in rc
     assert "oauth" not in rc
     assert "headers" not in rc
     assert "generated_secrets" not in rc
@@ -136,22 +132,27 @@ def test_outlook_config_schema(client):
         assert "Mail.ReadWrite" in field["help"]
         assert schema["required"] == [CLIENT_FIELD]
 
-    # Employee card: zero config fields - the client id is the platform
-    # app (tenancy env), not a per-user form field.
+    # Employee card: the same single required field as the business card -
+    # the client ID of the app the user's organization registered (the help
+    # text is aimed at the org-app audience, not the self-registration flow).
     schema = _template(EMPLOYEE_ID).config_schema
     assert schema["category"] == "Email"
     assert schema["type"] == "object"
-    assert schema["properties"] == {}
-    assert schema["required"] == []
+    assert list(schema["properties"]) == [CLIENT_FIELD]
+    field = schema["properties"][CLIENT_FIELD]
+    assert field["type"] == "string"
+    assert field["required"] is True
+    assert "IT admin" in field["help"]
+    assert "devicelogin" in field["help"]
+    assert schema["required"] == [CLIENT_FIELD]
 
 
 def test_outlook_no_platform_credentials(client):
-    # The per-user cards carry no platform-side Azure app: no client
-    # id/secret anywhere in the seed, and no mode client-id env. (The
-    # employee card is the single platform-app surface: its client id
-    # rides OUTLOOK_MCP_BUSINESS_CLIENT_ID from the tenancy env - pinned
-    # in test_outlook_shapes.)
-    for tid in (PERSONAL_ID, BUSINESS_ID):
+    # No card carries a platform-side (Eepy-owned) Azure app credential: no
+    # client id/secret anywhere in a seed, and no mode client-id env. The
+    # per-user AZURE_CLIENT_ID field is the user's own config, not a
+    # platform credential (Max 12-08: no universal setting, per user).
+    for tid in (PERSONAL_ID, BUSINESS_ID, EMPLOYEE_ID):
         rc = _template(tid).runtime_config
         assert "client_id" not in (rc.get("oauth") or {})
         assert "client_secret" not in (rc.get("oauth") or {})
@@ -160,6 +161,25 @@ def test_outlook_no_platform_credentials(client):
         assert CLIENT_FIELD not in rc["env"]
         assert "OUTLOOK_MCP_PERSONAL_CLIENT_ID" not in rc["env"]
         assert "OUTLOOK_MCP_BUSINESS_CLIENT_ID" not in rc["env"]
+
+
+def test_employee_card_same_mechanism_as_business(client):
+    # Shape-3 pin (Max 12-08 18:58): the employee card is the business
+    # card's mechanism with different text - same runtime shape, same
+    # per-user env mapping, same image, no gate.
+    b = _template(BUSINESS_ID)
+    e = _template(EMPLOYEE_ID)
+    assert e.approved_by_admin is True
+    assert e.enabled_global
+    assert e.runtime_config["env"] == b.runtime_config["env"]
+    assert e.runtime_config["env_mapping"] == b.runtime_config["env_mapping"]
+    assert e.runtime_config["cache_dir"] == b.runtime_config["cache_dir"]
+    assert e.runtime_config["tool_names"] == b.runtime_config["tool_names"]
+    # The text differs: the employee field help is aimed at the org's app.
+    ef = e.config_schema["properties"][CLIENT_FIELD]
+    bf = b.config_schema["properties"][CLIENT_FIELD]
+    assert ef["help"] != bf["help"]
+    assert "IT admin" in ef["help"]
 
 
 def test_outlook_one_image_three_cards(client):
