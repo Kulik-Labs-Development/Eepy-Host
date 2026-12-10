@@ -2767,7 +2767,7 @@ def seed_mcp_templates():
         enabled_global=True,
     )
 
-    # Outlook (Template #26, three cards): the cleanroom rebuild of the 12-03
+    # Outlook (Template #26, two cards): the cleanroom rebuild of the 12-03
     # outlook-mcp (github.com/Glitch3dPenguin/microsoft-outlook-mcp, pinned
     # submodule integrations/outlook-mcp @ d7f8cc3). Python/mcp 2.x, 36 tools
     # across Outlook email, calendar, OneDrive, and the opt-in SharePoint
@@ -2800,17 +2800,7 @@ def seed_mcp_templates():
         "onedrive-create-folder", "onedrive-delete",
     ]
 
-    def _outlook_spec(card_id, card_name, mode, client_env_var, account_blurb,
-                      setup_blurb=None, client_field=None):
-        # The setup sentence and the client-id field are overridable so
-        # a card can share the exact per-user mechanism with a different
-        # audience (the employee card: the Microsoft app is registered by
-        # the user's organization's IT admin, not by the user).
-        setup_blurb = setup_blurb or (
-            "register a free app in your own Azure directory (steps "
-            "on the card), paste the client ID, then approve the "
-            "Microsoft device code the first time you connect. "
-        )
+    def _outlook_spec(card_id, card_name, mode, client_env_var, account_blurb):
         return MCPTemplate(
             id=card_id,
             name=card_name,
@@ -2823,14 +2813,16 @@ def seed_mcp_templates():
                 "send, drafts, folders, rules, attachments), calendar "
                 "(events, availability, decline, cancel), and OneDrive "
                 "(list, search, download, upload, share, folders). Setup: "
-                f"{setup_blurb}"
+                "register a free app in your own Azure directory (steps "
+                "on the card), paste the client ID, then approve the "
+                "Microsoft device code the first time you connect. "
                 "Tokens stay encrypted at rest."
             ),
             config_schema={
                 "category": "Email",
                 "type": "object",
                 "properties": {
-                    "AZURE_CLIENT_ID": client_field or {
+                    "AZURE_CLIENT_ID": {
                         "type": "string",
                         "label": "Azure app client ID",
                         "placeholder": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
@@ -2922,51 +2914,6 @@ def seed_mcp_templates():
         "outlook_business", "Outlook (Work or School)", "business",
         "OUTLOOK_MCP_BUSINESS_CLIENT_ID",
         "for your work or school account")
-
-    # Outlook employee card (third card, same image): the same device-code
-    # flow and the same per-user mechanism as outlook_business, aimed at the
-    # employee - the Microsoft app is registered by the user's ORGANIZATION
-    # (their IT admin), and the user pastes the client ID their IT admin
-    # hands them. Per-user config in the eepy UI, fully independent per
-    # user (Max 12-08): no universal/platform setting, no tenancy env, no
-    # Eepy app registration. Only the help text differs from the business
-    # card. The sidecar needs no change: business mode + the sidecar's
-    # OUTLOOK_MCP_BUSINESS_TENANT default ("common") signs the employee in
-    # through their own org, and their Entra consent policy decides
-    # (allowed = done; restricted = their IT admin gets the consent
-    # request). Delegated scopes + per-user device code + per-user
-    # encrypted token = a user only ever reaches their own signed-in
-    # account.
-    outlook_business_employee = _outlook_spec(
-        "outlook_business_employee", "Outlook (Work or School, Employee)",
-        "business", "OUTLOOK_MCP_BUSINESS_CLIENT_ID",
-        "for your work or school account, with the app your organization "
-        "registered",
-        setup_blurb=(
-            "your organization registered the Microsoft app for you - paste "
-            "the client ID your IT admin gives you (see the field help), "
-            "then approve the Microsoft device code the first time you "
-            "connect. "
-        ),
-        client_field={
-            "type": "string",
-            "label": "Microsoft app client ID (from your IT admin)",
-            "placeholder": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
-            "help": (
-                "Ask your IT admin for the client ID of the Microsoft app "
-                "your organization registered (the Application (client) ID "
-                "on its Overview page in Azure) and paste it here. On first "
-                "connect, eepy shows a Microsoft device code - open "
-                "https://microsoft.com/devicelogin, enter the code, and "
-                "sign in with your work or school account to approve it. If "
-                "your organization restricts third-party apps, your IT "
-                "admin receives a consent request to approve from the admin "
-                "center. Your token stays encrypted and per-user: only the "
-                "account you sign in with is ever reachable."
-            ),
-            "required": True,
-        },
-    )
 
     # reMarkable (Template #25): the SamMorrowDrums/remarkable-mcp sidecar (pinned
     # submodule integrations/remarkable-mcp @ 5b8fa7f) - the official reMarkable
@@ -3079,8 +3026,7 @@ def seed_mcp_templates():
                     homeassistant,
                     elevenlabs,
                     x, zoho, atlassian, immich, google_analytics,
-                    remarkable, outlook_personal, outlook_business,
-                    outlook_business_employee):
+                    remarkable, outlook_personal, outlook_business):
             existing = db.query(MCPTemplate).filter(MCPTemplate.id == spec.id).first()
             if existing:
                 existing.name = spec.name
