@@ -2767,10 +2767,11 @@ def seed_mcp_templates():
         enabled_global=True,
     )
 
-    # Outlook (Template #26, two cards): the cleanroom rebuild of the 12-03
+    # Outlook (Template #26, three cards): the cleanroom rebuild of the 12-03
     # outlook-mcp (github.com/Glitch3dPenguin/microsoft-outlook-mcp, pinned
-    # submodule integrations/outlook-mcp @ 70a5efd). Python/mcp 2.x, 34 tools
-    # across Outlook email, calendar, and OneDrive; native streamable-HTTP in
+    # submodule integrations/outlook-mcp @ d7f8cc3). Python/mcp 2.x, 36 tools
+    # across Outlook email, calendar, OneDrive, and the opt-in SharePoint
+    # connect; native streamable-HTTP in
     # stateless mode on :8080 at /mcp (--transport http) - no stdio->HTTP
     # adapter leg (the Google-Analytics posture). ONE image serves both cards;
     # the OUTLOOK_MCP_MODE static env selects personal vs work/school.
@@ -2817,7 +2818,7 @@ def seed_mcp_templates():
                 "Read, send, and organize your Microsoft 365 surface "
                 "through one hosted connection ("
                 f"{account_blurb}"
-                "): 34 tools across Outlook email (list, search, read, "
+                "): 36 tools across Outlook email (list, search, read, "
                 "send, drafts, folders, rules, attachments), calendar "
                 "(events, availability, decline, cancel), and OneDrive "
                 "(list, search, download, upload, share, folders). Setup: "

@@ -25,6 +25,7 @@ REPO_URL = "https://github.com/Glitch3dPenguin/microsoft-outlook-mcp"
 CACHE_DIR = "/home/appuser/.cache/microsoft-outlook-mcp"
 EXPECTED_TOOLS = [
     "about", "authenticate", "check-auth-status",
+    "connect-sharepoint-start", "connect-sharepoint-complete",
     "list-folders", "create-folder", "list-emails", "search-emails",
     "read-email", "send-email", "draft-email", "mark-as-read",
     "delete-email", "move-emails", "list-rules", "create-rule",
