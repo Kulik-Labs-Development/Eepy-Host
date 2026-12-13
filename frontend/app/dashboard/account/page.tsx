@@ -225,7 +225,10 @@ export default function AccountPage() {
           {/* Personal Information Section */}
           <div className="panel pixel-caps p-4 sm:p-6 md:p-8 space-y-6 [--cap:theme('colors.eepy.blush')] relative overflow-hidden">
             <div className="absolute left-0 top-0 w-1.5 h-full bg-eepy-blush" />
-            <h3 className="font-pixel font-bold text-lg text-eepy-blush mb-4 flex items-center gap-2">
+            {/* !mt-0: the absolute stripe is child #1, so space-y-6 would otherwise
+                add its margin to the first IN-FLOW child (the empty band at the
+                top of the panel). */}
+            <h3 className="!mt-0 font-pixel font-bold text-lg text-eepy-blush mb-4 flex items-center gap-2">
               <UserCircle size={18} /> Personal Information
             </h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
@@ -259,7 +262,8 @@ export default function AccountPage() {
           {/* Security Section */}
           <div className="panel pixel-caps p-4 sm:p-6 md:p-8 space-y-6 [--cap:theme('colors.eepy.amber')] relative overflow-hidden">
             <div className="absolute left-0 top-0 w-1.5 h-full bg-eepy-amber" />
-            <h3 className="font-pixel font-bold text-lg text-eepy-amber mb-4 flex items-center gap-2">
+            {/* !mt-0: stripe is child #1 — see Personal section note. */}
+            <h3 className="!mt-0 font-pixel font-bold text-lg text-eepy-amber mb-4 flex items-center gap-2">
               <Lock size={18} /> Security & Access
             </h3>
             <div className="space-y-5">
@@ -286,7 +290,8 @@ export default function AccountPage() {
           {/* Billing & Payments Placeholder */}
           <div className="panel pixel-caps p-4 sm:p-6 md:p-8 space-y-6 [--cap:theme('colors.eepy.sage')] relative overflow-hidden">
             <div className="absolute left-0 top-0 w-1.5 h-full bg-eepy-sage" />
-            <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 mb-4">
+            {/* !mt-0: stripe is child #1 — see Personal section note. */}
+            <div className="!mt-0 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 mb-4">
               <h3 className="font-pixel font-bold text-lg text-eepy-sage flex items-center gap-2">
                 <Wallet size={18} /> Billing & Subscription
               </h3>
@@ -318,7 +323,8 @@ export default function AccountPage() {
           {/* Danger Zone */}
           <div className="panel pixel-caps p-4 sm:p-6 md:p-8 space-y-4 [--cap:theme('colors.eepy.ember')] relative overflow-hidden">
             <div className="absolute left-0 top-0 w-1.5 h-full bg-eepy-ember" />
-            <h3 className="font-pixel font-bold text-lg text-eepy-ember mb-4 flex items-center gap-2">
+            {/* !mt-0: stripe is child #1 — see Personal section note. */}
+            <h3 className="!mt-0 font-pixel font-bold text-lg text-eepy-ember mb-4 flex items-center gap-2">
               <ShieldAlert size={18} /> Danger Zone
             </h3>
             <p className="text-sm font-body text-ink-dim">
