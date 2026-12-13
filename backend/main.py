@@ -3,7 +3,6 @@ import logging
 import os
 import time
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
 
 from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile, status
 from fastapi.exceptions import RequestValidationError
@@ -107,6 +106,22 @@ def sync_database_schema():
             if sidecar_cols and "node_id" not in sidecar_cols:
                 logger.info("Adding missing column node_id to mcp_sidecars table...")
                 conn.execute(text("ALTER TABLE mcp_sidecars ADD COLUMN node_id VARCHAR(64)"))
+
+            # user_mcp_configs multi-instance roll-forward: instance_key turns
+            # the one-row-per-(user, template) table into one row per INSTANCE
+            # (NULL/empty = the primary instance, i.e. every pre-existing row).
+            # last_error carries the per-instance connection-test/discovery
+            # failure the dashboard renders as the "Error" state.
+            result = conn.execute(text("SELECT column_name FROM information_schema.columns WHERE table_name='user_mcp_configs'"))
+            config_cols = {row[0] for row in result}
+            config_required = {
+                "instance_key": "VARCHAR(32)",
+                "last_error": "VARCHAR(1000)",
+            }
+            for col, col_type in config_required.items():
+                if config_cols and col not in config_cols:
+                    logger.info(f"Adding missing column {col} to user_mcp_configs table...")
+                    conn.execute(text(f"ALTER TABLE user_mcp_configs ADD COLUMN {col} {col_type}"))
 
             # mcp_user_tool_keys.key_encrypted holds the Fernet token of the
             # plaintext tool key so the owner can re-view it later (password
@@ -3733,9 +3748,13 @@ async def discover_mcp_tools(
     OpenAPI spec (and dashboard) with zero backend code: the upstream repo's
     author owns the tool definitions; we just capture them. The sidecar is
     ephemeral and is torn down immediately after discovery.
+
+    The capture itself is the SAME helper the per-user, per-instance
+    POST /api/mcp/config/{template_id}/discover route calls
+    (api.mcp_endpoints.capture_tools_for_config) - one implementation, two
+    entry points.
     """
-    from api.mcp_bridge import discover_tools_for_template
-    from utils.crypto import decrypt_credentials
+    from api.mcp_endpoints import capture_tools_for_config
 
     template = db.query(MCPTemplate).filter(MCPTemplate.id == template_id).first()
     if not template:
@@ -3748,6 +3767,8 @@ async def discover_mcp_tools(
         .filter(mcp_models.UserMCPConfig.owner_id == superuser.id,
                 mcp_models.UserMCPConfig.template_name == template_id,
                 mcp_models.UserMCPConfig.is_active == True)  # noqa: E712
+        .order_by(mcp_models.UserMCPConfig.instance_key.is_(None).desc(),
+                  mcp_models.UserMCPConfig.created_at.asc())
         .first()
     )
     if not cfg_row:
@@ -3757,25 +3778,9 @@ async def discover_mcp_tools(
                    f"(dashboard > Connect) before discovering its tools.",
         )
 
-    try:
-        credentials = decrypt_credentials(cfg_row.credentials_json)  # memory-only
-    except Exception as exc:
-        logger.warning(
-            f"mcp: superuser {superuser.username} discovery aborted - stored {template_id} "
-            f"credentials could not be decrypted (encryption key changed?). Re-connect first."
-        )
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"Your saved {template_id} credentials can no longer be decrypted (the server's "
-                f"encryption key changed). Re-enter them via dashboard → MCP Servers → Connect, "
-                f"then run discovery again."
-            ),
-        ) from exc
-
-    tools = await discover_tools_for_template(db, superuser, template, credentials)
-    template.discovered_tools = tools
-    template.tools_discovered_at = datetime.now(UTC)
-    db.commit()
-    logger.info(f"Superuser {superuser.username} discovered {len(tools)} tools for '{template_id}'")
-    return {"template_id": template_id, "tool_count": len(tools), "tools": [t["name"] for t in tools]}
+    result = await capture_tools_for_config(db, superuser, template, cfg_row)
+    return {
+        "template_id": template_id,
+        "tool_count": result["tool_count"],
+        "tools": result["tools"],
+    }

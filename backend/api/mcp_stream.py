@@ -50,7 +50,9 @@ from api.mcp_endpoints import (
     TEMPLATE_REGISTRY,
     TOOL_PARAMS,
     TOOL_SUMMARIES,
+    _instance_row,
     _load_active_creds,
+    _query_instance,
     _resolve_scoped_user,
 )
 from database import SessionLocal, User
@@ -70,22 +72,32 @@ def _sanitize_tool_name(name: str) -> str:
     return re.sub(r"[^a-zA-Z0-9_-]", "_", name)[:_MCP_TOOL_NAME_MAX]
 
 
-def _tool_ref(template_id: str, tool_name: str) -> str:
-    """The MCP-side name for one Eepy tool: {template_id}__{tool_name}."""
+def _tool_ref(template_id: str, tool_name: str, instance_key: str | None = None) -> str:
+    """The MCP-side name for one Eepy tool.
+
+    Primary instance: {template}__{tool} (unchanged — every client already
+    pasted these names). Additional instances of the same template insert the
+    instance key: {template}__{instance_key}__{tool}. Tool names may contain
+    single underscores, so "__" is the separator everywhere.
+    """
+    if instance_key:
+        return _sanitize_tool_name(f"{template_id}__{instance_key}__{tool_name}")
     return _sanitize_tool_name(f"{template_id}__{tool_name}")
 
 
 # ---------------------------------------------------------------------------
 # Tool listing (per-user)
 # ---------------------------------------------------------------------------
-def _mcp_tools_for_template(template: MCPTemplate) -> list[types.Tool]:
-    """MCP Tool objects for one template (discovered schemas when available)."""
+def _mcp_tools_for_template(template: MCPTemplate,
+                            instance_key: str | None = None) -> list[types.Tool]:
+    """MCP Tool objects for one INSTANCE of a template (discovered schemas when
+    available). Tool names carry the instance key for non-primary instances."""
     if template.runtime == "mcp-server":
         tools = [t for t in (template.discovered_tools or []) if isinstance(t, dict) and t.get("name")]
         if tools:
             return [
                 types.Tool(
-                    name=_tool_ref(template.id, str(t["name"])),
+                    name=_tool_ref(template.id, str(t["name"]), instance_key),
                     description=(t.get("description") or "").strip() or f"{template.name} tool '{t['name']}'.",
                     inputSchema=t.get("inputSchema") or {"type": "object", "properties": {}},
                 )
@@ -100,7 +112,7 @@ def _mcp_tools_for_template(template: MCPTemplate) -> list[types.Tool]:
             names = list(entry["tool_map"].keys()) if entry else []
         return [
             types.Tool(
-                name=_tool_ref(template.id, n),
+                name=_tool_ref(template.id, n, instance_key),
                 description=(
                     f"{template.name} tool '{n}'. Schema pending admin discovery: parameter names and "
                     "types are not validated here and are forwarded to the upstream server verbatim - "
@@ -130,15 +142,44 @@ def _mcp_tools_for_template(template: MCPTemplate) -> list[types.Tool]:
             if spec.get("required"):
                 required.append(pname)
         out.append(types.Tool(
-            name=_tool_ref(template.id, tool_name),
+            name=_tool_ref(template.id, tool_name, instance_key),
             description=TOOL_SUMMARIES.get(tool_name, tool_name),
             inputSchema={"type": "object", "properties": props, "required": required},
         ))
     return out
 
 
+def _active_instances_sync(user: User) -> dict[str, list[str | None]]:
+    """template_id -> the user's ACTIVE instance selectors (None = primary).
+
+    One entry per config ROW, so a template connected twice appears twice.
+    """
+    db: Session = SessionLocal()
+    try:
+        rows = (
+            db.query(UserMCPConfig)
+            .filter(UserMCPConfig.owner_id == user.id, UserMCPConfig.is_active == True)  # noqa: E712
+            .order_by(UserMCPConfig.created_at.asc(), UserMCPConfig.id.asc())
+            .all()
+        )
+        out: dict[str, list[str | None]] = {}
+        for r in rows:
+            bucket = out.setdefault(r.template_name, [])
+            key = (r.instance_key or "").strip().lower() or None
+            if key not in bucket:
+                bucket.append(key)
+        return out
+    finally:
+        db.close()
+
+
 def _list_tools_sync(user: User) -> list[types.Tool]:
-    """tools/list payload: tools for the user's ACTIVE connections only."""
+    """tools/list payload: tools for the user's ACTIVE connections only.
+
+    Every instance of a connected template is offered: the primary keeps the
+    {template}__{tool} names, additional instances add
+    {template}__{instance_key}__{tool}.
+    """
     db: Session = SessionLocal()
     try:
         templates = (
@@ -147,27 +188,32 @@ def _list_tools_sync(user: User) -> list[types.Tool]:
             .order_by(MCPTemplate.id)
             .all()
         )
-        active = {
-            c.template_name
-            for c in db.query(UserMCPConfig)
-            .filter(UserMCPConfig.owner_id == user.id, UserMCPConfig.is_active == True)  # noqa: E712
-        }
+        active = {t.id: t for t in templates}
         tools: list[types.Tool] = []
-        for t in templates:
-            if t.id in active:
-                tools.extend(_mcp_tools_for_template(t))
+        for template_id, instances in _active_instances_sync(user).items():
+            template = active.get(template_id)
+            if not template:
+                continue
+            for instance_key in instances:
+                tools.extend(_mcp_tools_for_template(template, instance_key))
         return tools
     finally:
         db.close()
 
 
-def _mark_used_sync(user_id: int, template_id: str) -> None:
+def _mark_used_sync(user_id: int, template_id: str, instance: str | None = None) -> None:
+    """Bump last_used_at on the config row that served the call."""
     db: Session = SessionLocal()
     try:
-        cfg = (
+        rows = (
             db.query(UserMCPConfig)
             .filter(UserMCPConfig.owner_id == user_id, UserMCPConfig.template_name == template_id)
-            .first()
+            .order_by(UserMCPConfig.created_at.asc(), UserMCPConfig.id.asc())
+            .all()
+        )
+        cfg = next(
+            (r for r in rows if ((r.instance_key or "").strip().lower() or None) == instance),
+            rows[0] if rows else None,
         )
         if cfg:
             cfg.last_used_at = datetime.now(UTC)
@@ -176,15 +222,42 @@ def _mark_used_sync(user_id: int, template_id: str) -> None:
         db.close()
 
 
-def _load_template_creds(user: User, template_id: str) -> tuple[MCPTemplate, dict[str, str]]:
-    """Template + decrypted credentials for one active connection (or HTTPException)."""
+def _load_template_creds(user: User, template_id: str,
+                         instance: str | None = None) -> tuple[MCPTemplate, dict[str, str]]:
+    """Template + decrypted credentials for one active INSTANCE (or HTTPException).
+
+    An instance key the caller does not own resolves to no row -> 404, exactly
+    like the REST proxy's /inst/{key} segment.
+    """
     db: Session = SessionLocal()
     try:
         template = db.query(MCPTemplate).filter(MCPTemplate.id == template_id).first()
         if not template or not template.approved_by_admin or not template.enabled_global:
             raise HTTPException(status_code=404, detail=f"Unknown template '{template_id}'.")
-        creds = _load_active_creds(db, user, template_id)
+        instance = _query_instance(instance)
+        if instance and not _instance_row(db, user, template_id, instance):
+            raise HTTPException(
+                status_code=404,
+                detail=f"No active {template_id} connection for instance '{instance}'.",
+            )
+        creds = _load_active_creds(db, user, template_id, instance)
         return template, creds
+    finally:
+        db.close()
+
+
+def _instance_keys_sync(user: User, template_id: str) -> set[str]:
+    """The caller's keyed instance keys for one template (tools/call routing)."""
+    db: Session = SessionLocal()
+    try:
+        rows = (
+            db.query(UserMCPConfig.instance_key)
+            .filter(UserMCPConfig.owner_id == user.id,
+                    UserMCPConfig.template_name == template_id,
+                    UserMCPConfig.instance_key.isnot(None))
+            .all()
+        )
+        return {r[0] for r in rows if r[0]}
     finally:
         db.close()
 
@@ -197,7 +270,9 @@ server = Server(
     instructions=(
         "Eepy Host integration tools. Tool names are {template}__{tool} for the "
         "integrations this user has connected in the Eepy dashboard (call "
-        "eepy__status to see which). Calls are proxied through Eepy with the "
+        "eepy__status to see which). When the user connected the SAME integration "
+        "more than once, the extra instances are named {template}__{instance}__{tool} "
+        "(eepy__status lists the instance keys). Calls are proxied through Eepy with the "
         "user's encrypted credentials; results are JSON text. Tool errors come "
         "back as isError results with a detail message. Arguments are forwarded "
         "to the upstream server exactly as you provide them: use the parameter "
@@ -291,20 +366,34 @@ async def _call_tool(name: str, arguments: dict | None) -> types.CallToolResult:
     if user is None:
         return _error_result("Not authenticated.")
 
-    template_id, sep, tool_name = name.partition("__")
-    if not sep or not tool_name:
+    # Name parsing: split on the "__" separator (tool names may contain single
+    # underscores). parts[0] is the template; when the next segment is one of
+    # the caller's instance keys for that template it selects the INSTANCE and
+    # the rest of the name is the tool ({template}__{key}__{tool}); otherwise
+    # the call targets the PRIMARY instance ({template}__{tool...}).
+    parts = name.split("__")
+    template_id = parts[0]
+    if len(parts) < 2 or not parts[1]:
         return _error_result(f"Invalid tool name '{name}' - expected '<template>__<tool>'.")
 
     if name == "eepy__status":
         tools = await asyncio.to_thread(_list_tools_sync, user)
+        instances = await asyncio.to_thread(_active_instances_sync, user)
         per_template: dict[str, int] = {}
         for t in tools:
             tid = t.name.split("__", 1)[0]
             per_template[tid] = per_template.get(tid, 0) + 1
+        connected: list[dict[str, Any]] = []
+        for tid in sorted(per_template):
+            entry: dict[str, Any] = {"template": tid, "tools": per_template[tid]}
+            keyed = [k for k in (instances.get(tid) or []) if k]
+            if keyed:
+                # The agent needs the exact suffixes to build tool names.
+                entry["instances"] = keyed
+                entry["tool_name_format"] = "<template>__<tool> (primary), <template>__<instance>__<tool> (others)"
+            connected.append(entry)
         summary = {
-            "connected_integrations": [
-                {"template": k, "tools": v} for k, v in sorted(per_template.items())
-            ],
+            "connected_integrations": connected,
             "total_tools": len(tools),
         }
         if not per_template:
@@ -312,8 +401,18 @@ async def _call_tool(name: str, arguments: dict | None) -> types.CallToolResult:
                                "dashboard (MCP Servers) and its tools appear here automatically.")
         return _result(json.dumps(summary, indent=2))
 
+    instance_key: str | None = None
+    tool_parts = parts[1:]
+    known_instances = await asyncio.to_thread(_instance_keys_sync, user, template_id)
+    if len(tool_parts) >= 2 and tool_parts[0] in known_instances:
+        instance_key = tool_parts[0]
+        tool_parts = tool_parts[1:]
+    tool_name = "__".join(tool_parts)
+    if not tool_name:
+        return _error_result(f"Invalid tool name '{name}' - expected '<template>__<tool>'.")
+
     try:
-        template, creds = await asyncio.to_thread(_load_template_creds, user, template_id)
+        template, creds = await asyncio.to_thread(_load_template_creds, user, template_id, instance_key)
     except HTTPException as exc:
         return _error_result(str(exc.detail))
 
@@ -338,7 +437,7 @@ async def _call_tool(name: str, arguments: dict | None) -> types.CallToolResult:
             rewritten = _rewrite_download_original(data, user.id)
             if rewritten is not None:
                 data, is_error = rewritten, False
-        await asyncio.to_thread(_mark_used_sync, user.id, template.id)
+        await asyncio.to_thread(_mark_used_sync, user.id, template.id, instance_key)
         text = data if isinstance(data, str) else json.dumps(data, default=str, indent=2)
         if is_error:
             return _result(text or "(upstream error)", is_error=True)
@@ -349,7 +448,7 @@ async def _call_tool(name: str, arguments: dict | None) -> types.CallToolResult:
         status_code, data = await _native_call(template, user, creds, tool_name, arguments or {})
     except HTTPException as exc:
         return _error_result(str(exc.detail))
-    await asyncio.to_thread(_mark_used_sync, user.id, template.id)
+    await asyncio.to_thread(_mark_used_sync, user.id, template.id, instance_key)
     text = data if isinstance(data, str) else json.dumps(data, default=str, indent=2)
     if status_code >= 400:
         return _result(f"HTTP {status_code}: {text[:4000]}", is_error=True)

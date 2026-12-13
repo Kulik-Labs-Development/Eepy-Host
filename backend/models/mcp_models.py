@@ -53,7 +53,17 @@ class MCPTemplate(Base):
 
 
 class UserMCPConfig(Base):
-    """User configuration mappings: one entry per user + template combo. Credentials are ENCRYPTED at rest."""
+    """User configuration mappings: one entry per user + template + INSTANCE.
+
+    A user may hold several INSTANCES of the same template (e.g. two Portainer
+    servers: "prod" and "homelab"), so multiple rows per (owner_id,
+    template_name) are legal. ``instance_key`` NULL/empty marks the row as the
+    PRIMARY instance of that template — every row that predates the instance
+    feature is primary, which is what keeps every existing route (and every
+    already-pasted proxy URL) working untouched.
+
+    Credentials are ENCRYPTED at rest.
+    """
 
     __tablename__ = 'user_mcp_configs'
 
@@ -64,10 +74,21 @@ class UserMCPConfig(Base):
 
     name_display = Column(String, nullable=True)    # User-given label like "My Support Queue" or defaults from MCPTemplate
 
+    # Multi-instance selector. NULL / "" = the PRIMARY instance of this template
+    # (every legacy row). Otherwise a normalized lowercase [a-z0-9-] key
+    # (max 32 chars) — it rides the proxy path as
+    # /api/mcp/proxy/{template}/inst/{instance_key}/{tool} and the native MCP
+    # tool name as {template}__{instance_key}__{tool}.
+    instance_key = Column(String(32), nullable=True)
+
     credentials_json = Column(Text, nullable=False)  # Fernet-encrypted blob. NEVER plaintext at rest.
 
     is_active = Column(Boolean, default=True, nullable=False)         # Toggle on/off without deleting config
     last_used_at = Column(DateTime, nullable=True)                     # Usage tracking for monetization later
+    # Last connection-test / discovery failure for THIS instance (user-safe text,
+    # never credential values). NULL = no recorded error; the dashboard renders
+    # the row as "Error" while it is set. Cleared on a successful save/test/discovery.
+    last_error = Column(String(1000), nullable=True)
 
     created_at = Column(DateTime, default=_utcnow)
     updated_at = Column(DateTime, onupdate=_utcnow)

@@ -9,6 +9,8 @@ export interface Template {
   image_tag?: string | null;
   repo_url?: string | null;
   auth_mode?: string | null; // "oauth" = per-user OAuth login wizard (hosted remote MCP)
+  tool_count?: number; // tools captured by discovery (0 until then) - the card's "N tools" chip
+  hosted?: boolean; // hosted remote MCP: no sidecar of ours runs for it
 }
 
 export function authHeaders(): Record<string, string> {

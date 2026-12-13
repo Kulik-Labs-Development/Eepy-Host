@@ -1,0 +1,590 @@
+'use client';
+
+// "My MCP Servers" - the user's active connections, grouped per integration
+// with ONE CARD PER INSTANCE.
+//
+// A template connected more than once (Portainer "Prod" + "Dev (Home Lab)", a
+// personal and a work Spotify) renders as a SECTION: a header row (app icon +
+// template name + "N instances" chip) over one card per instance. A template
+// with a single connection renders as one card inside its own panel section
+// (no header chip).
+//
+// Card contents: app icon well + instance label + meta line, chips row (status
+// pill from /api/mcp/config/status, tool count, hosted marker), actions (live
+// connection test, per-card tool discovery, edit, disconnect), the instance's
+// proxy URL with a copy button, the last action's result, and a stats block
+// that is COLLAPSED BY DEFAULT (fed by the usage route, which reports nulls
+// until the metering build lands).
+//
+// Everything here is instance-scoped: ?instance= on the config routes for keyed
+// instances, and the /inst/{key} segment in the proxy URL it displays. The MCP
+// Library tab is a different mode of MCPServersPanel and is untouched.
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import Image from 'next/image';
+import Link from 'next/link';
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  ExternalLink,
+  FlaskConical,
+  Library,
+  Loader2,
+  Pencil,
+  PlugZap,
+  Radar,
+  Trash2,
+} from 'lucide-react';
+import { getApiUrl } from '@/lib/api';
+import { authHeaders, templateIcon, type Template } from '@/lib/mcp';
+import MCPConnectionWizard from '@/src/components/MCPConnectionWizard';
+
+export interface MyConfig {
+  id: number;
+  template_name: string;
+  name_display: string | null;
+  /** null = the PRIMARY instance of the template. */
+  instance_key: string | null;
+  last_error: string | null;
+  is_active: boolean;
+  last_used_at: string | null;
+}
+
+interface UsageStats {
+  calls: number | null;
+  responses: number | null;
+  series: number[] | null;
+}
+
+interface ActionResult {
+  status: 'ok' | 'failed' | 'running';
+  detail: string;
+}
+
+interface Group {
+  templateId: string;
+  template?: Template;
+  rows: MyConfig[];
+}
+
+interface Props {
+  configs: MyConfig[];
+  templates: Template[];
+  loading: boolean;
+  /** Reload configs + templates (after a save, a disconnect, a discovery). */
+  onChanged: () => void;
+}
+
+// Status pill presentation (the .led square + the chip color per state).
+const STATE_STYLE: Record<string, { chip: string; led: string; label: string }> = {
+  connected: { chip: 'chip-sage', led: 'bg-eepy-sage', label: 'Connected' },
+  idle: { chip: 'chip-amber', led: 'bg-eepy-amber', label: 'Idle' },
+  error: { chip: 'chip-ember', led: 'bg-eepy-ember', label: 'Error' },
+};
+
+function statText(value: number | null | undefined): string {
+  return value === null || value === undefined ? '\u2014' : value.toLocaleString('en-US');
+}
+
+// Inline SVG chart (polyline + axis ticks) in the Retro Cozy palette. The
+// series is null until the metering build stores real numbers, so the frame
+// renders a muted empty state instead of a fabricated line.
+function UsageChart({ series }: { series: number[] | null }) {
+  if (!series || series.length < 2) {
+    return (
+      <p className="text-ink-dim font-body text-xs text-center py-5">
+        usage stats arrive with the metering build
+      </p>
+    );
+  }
+  const W = 600;
+  const H = 120;
+  const PAD = 8;
+  const BASE = 14;
+  const peak = Math.max(...series) * 1.15 || 1;
+  const pts = series.map((v, i) => [
+    PAD + (i * (W - 2 * PAD)) / (series.length - 1),
+    H - BASE - (v / peak) * (H - BASE - 14),
+  ]);
+  const line = pts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+  const ticks = [0, 4, 9, 14, 19, 24, 29].filter((d) => d < series.length);
+  return (
+    <svg
+      viewBox={`0 0 ${W} ${H}`}
+      className="w-full h-auto block"
+      role="img"
+      aria-label="API calls by day, previous 30 days"
+    >
+      <polyline className="stroke-eepy-sage" strokeWidth={2} fill="none" points={line} />
+      <line className="stroke-night-border" strokeWidth={1} x1={PAD} y1={H - BASE} x2={W - PAD} y2={H - BASE} />
+      {ticks.map((d) => {
+        const x = pts[d][0].toFixed(1);
+        return (
+          <g key={d}>
+            <line className="stroke-night-border" strokeWidth={1} x1={x} y1={H - BASE} x2={x} y2={H - BASE + 4} />
+            <text className="fill-ink-dim font-console" fontSize={11} x={x} y={H - 1} textAnchor="middle">
+              {d + 1}
+            </text>
+          </g>
+        );
+      })}
+      <text className="fill-ink-dim font-console" fontSize={11} x={PAD} y={12}>
+        peak {Math.round(peak)}
+      </text>
+    </svg>
+  );
+}
+
+export default function MyMcpServersSections({ configs, templates, loading, onChanged }: Props) {
+  // Per-instance UI state. It lives here (not in the parent's fetch cycle) so a
+  // list refresh does not reset the open/closed stats blocks or the results.
+  const [statuses, setStatuses] = useState<Record<number, string>>({});
+  const [usage, setUsage] = useState<Record<number, UsageStats>>({});
+  const [statsOpen, setStatsOpen] = useState<Record<number, boolean>>({});
+  const [results, setResults] = useState<Record<number, ActionResult>>({});
+  const [testingId, setTestingId] = useState<number | null>(null);
+  const [discoveringId, setDiscoveringId] = useState<number | null>(null);
+  const [copiedId, setCopiedId] = useState<number | null>(null);
+  const [editTarget, setEditTarget] = useState<MyConfig | null>(null);
+  const [editPrefill, setEditPrefill] = useState<Record<string, string>>({});
+
+  const loadStatuses = useCallback(async () => {
+    try {
+      const res = await fetch(`${getApiUrl()}/api/mcp/config/status`, {
+        headers: authHeaders(),
+        cache: 'no-store',
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const next: Record<number, string> = {};
+      const rows: { id: number; state: string }[] = Array.isArray(data) ? data : [];
+      rows.forEach((row) => {
+        next[row.id] = row.state;
+      });
+      setStatuses(next);
+    } catch {
+      // Non-fatal: the pills fall back to the stored last_error state.
+    }
+  }, []);
+
+  // Statuses follow the config list (a new array arrives on every parent refresh).
+  useEffect(() => {
+    loadStatuses();
+  }, [loadStatuses, configs]);
+
+  const groups = useMemo<Group[]>(() => {
+    const out: Group[] = [];
+    configs.forEach((cfg) => {
+      let group = out.find((g) => g.templateId === cfg.template_name);
+      if (!group) {
+        group = {
+          templateId: cfg.template_name,
+          template: templates.find((t) => t.id === cfg.template_name),
+          rows: [],
+        };
+        out.push(group);
+      }
+      group.rows.push(cfg);
+    });
+    // Primary instance first, then the keyed ones alphabetically; sections in
+    // template-name order so a long list stays scannable.
+    out.forEach((g) =>
+      g.rows.sort(
+        (a, b) =>
+          (a.instance_key ? 1 : 0) - (b.instance_key ? 1 : 0) ||
+          (a.instance_key || '').localeCompare(b.instance_key || '')
+      )
+    );
+    out.sort((a, b) =>
+      (a.template?.name || a.templateId).localeCompare(b.template?.name || b.templateId)
+    );
+    return out;
+  }, [configs, templates]);
+
+  const queryFor = (cfg: MyConfig) =>
+    cfg.instance_key ? `?instance=${encodeURIComponent(cfg.instance_key)}` : '';
+
+  const proxyPath = (cfg: MyConfig) =>
+    cfg.instance_key
+      ? `/api/mcp/proxy/${cfg.template_name}/inst/${cfg.instance_key}`
+      : `/api/mcp/proxy/${cfg.template_name}`;
+
+  const fullProxyUrl = (cfg: MyConfig) =>
+    typeof window !== 'undefined' ? `${window.location.origin}${proxyPath(cfg)}` : proxyPath(cfg);
+
+  const labelOf = (cfg: MyConfig) =>
+    cfg.name_display || templates.find((t) => t.id === cfg.template_name)?.name || cfg.template_name;
+
+  const runTest = useCallback(
+    async (cfg: MyConfig) => {
+      setTestingId(cfg.id);
+      setResults((prev) => ({
+        ...prev,
+        [cfg.id]: { status: 'running', detail: `Contacting ${labelOf(cfg)}...` },
+      }));
+      try {
+        const res = await fetch(
+          `${getApiUrl()}/api/mcp/config/${cfg.template_name}/test${queryFor(cfg)}`,
+          { method: 'POST', headers: authHeaders() }
+        );
+        const data = await res.json().catch(() => ({}));
+        setResults((prev) => ({
+          ...prev,
+          [cfg.id]: {
+            status: res.ok && data.status !== 'failed' ? 'ok' : 'failed',
+            detail: data.detail || `HTTP ${res.status}`,
+          },
+        }));
+        await loadStatuses();
+      } catch {
+        setResults((prev) => ({
+          ...prev,
+          [cfg.id]: { status: 'failed', detail: 'Could not reach the backend.' },
+        }));
+      } finally {
+        setTestingId(null);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [loadStatuses, templates]
+  );
+
+  const runDiscover = useCallback(
+    async (cfg: MyConfig) => {
+      setDiscoveringId(cfg.id);
+      setResults((prev) => ({
+        ...prev,
+        [cfg.id]: { status: 'running', detail: 'Capturing the upstream tool list (tools/list)...' },
+      }));
+      try {
+        const res = await fetch(
+          `${getApiUrl()}/api/mcp/config/${cfg.template_name}/discover${queryFor(cfg)}`,
+          { method: 'POST', headers: authHeaders() }
+        );
+        const data = await res.json().catch(() => ({}));
+        setResults((prev) => ({
+          ...prev,
+          [cfg.id]: res.ok
+            ? {
+                status: 'ok',
+                detail:
+                  `Discovered ${data.tool_count ?? 0} tools ` +
+                  `(+${data.added ?? 0}/-${data.removed ?? 0}/\u00b1${data.changed ?? 0})`,
+              }
+            : { status: 'failed', detail: data.detail || `HTTP ${res.status}` },
+        }));
+        await loadStatuses();
+        onChanged();
+      } catch {
+        setResults((prev) => ({
+          ...prev,
+          [cfg.id]: { status: 'failed', detail: 'Could not reach the backend.' },
+        }));
+      } finally {
+        setDiscoveringId(null);
+      }
+    },
+    [loadStatuses, onChanged]
+  );
+
+  const disconnect = useCallback(
+    async (cfg: MyConfig) => {
+      const label = labelOf(cfg);
+      if (
+        typeof window !== 'undefined' &&
+        !window.confirm(`Disconnect ${label}? The stored credential for this instance is deleted.`)
+      ) {
+        return;
+      }
+      const res = await fetch(`${getApiUrl()}/api/mcp/config/${cfg.template_name}${queryFor(cfg)}`, {
+        method: 'DELETE',
+        headers: authHeaders(),
+      });
+      if (res.ok) {
+        setResults((prev) => {
+          const next = { ...prev };
+          delete next[cfg.id];
+          return next;
+        });
+        onChanged();
+      } else {
+        setResults((prev) => ({
+          ...prev,
+          [cfg.id]: { status: 'failed', detail: 'Failed to disconnect.' },
+        }));
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [onChanged, templates]
+  );
+
+  const openEdit = useCallback(async (cfg: MyConfig) => {
+    try {
+      const res = await fetch(
+        `${getApiUrl()}/api/mcp/config/${cfg.template_name}/credentials/prefill${queryFor(cfg)}`,
+        { headers: authHeaders(), cache: 'no-store' }
+      );
+      const data = await res.json().catch(() => ({}));
+      setEditPrefill(res.ok && data.prefill ? data.prefill : {});
+    } catch {
+      setEditPrefill({});
+    }
+    setEditTarget(cfg);
+  }, []);
+
+  const loadUsage = useCallback(async (cfg: MyConfig) => {
+    setUsage((prev) => (prev[cfg.id] ? prev : { ...prev, [cfg.id]: { calls: null, responses: null, series: null } }));
+    try {
+      const res = await fetch(
+        `${getApiUrl()}/api/mcp/config/${cfg.template_name}/usage${queryFor(cfg)}`,
+        { headers: authHeaders(), cache: 'no-store' }
+      );
+      if (!res.ok) return;
+      const data = await res.json();
+      setUsage((prev) => ({
+        ...prev,
+        [cfg.id]: {
+          calls: typeof data.calls === 'number' ? data.calls : null,
+          responses: typeof data.responses === 'number' ? data.responses : null,
+          series: Array.isArray(data.series) ? data.series : null,
+        },
+      }));
+    } catch {
+      // Left as the null stub: the block renders its empty state.
+    }
+  }, []);
+
+  const toggleStats = useCallback(
+    (cfg: MyConfig) => {
+      const opening = !statsOpen[cfg.id];
+      setStatsOpen((prev) => ({ ...prev, [cfg.id]: opening }));
+      if (opening) loadUsage(cfg);
+    },
+    [statsOpen, loadUsage]
+  );
+
+  const copyUrl = (cfg: MyConfig) => {
+    navigator.clipboard
+      .writeText(fullProxyUrl(cfg))
+      .then(() => {
+        setCopiedId(cfg.id);
+        setTimeout(() => setCopiedId(null), 1500);
+      })
+      .catch(() => {});
+  };
+
+  if (loading && configs.length === 0) {
+    return (
+      <div className="flex items-center justify-center py-24 text-ink-faint">
+        <Loader2 className="animate-spin mr-3" size={20} />
+        <span className="font-pixel font-bold">Loading integrations...</span>
+      </div>
+    );
+  }
+
+  if (configs.length === 0) {
+    return (
+      <section className="panel pixel-caps p-4 sm:p-6 md:p-8 [--cap:theme('colors.eepy.sage')]">
+        <div className="flex flex-col items-center justify-center py-12 text-center space-y-2 border-2 border-dashed border-night-border">
+          <p className="text-ink-faint font-body text-sm italic">No servers connected yet.</p>
+          <Link
+            href="/dashboard/servers/library"
+            className="btn btn-ghost px-4 py-2 text-xs mt-1 flex items-center gap-1.5"
+          >
+            <Library size={14} /> Browse the MCP Library
+          </Link>
+        </div>
+      </section>
+    );
+  }
+
+  const renderCard = (group: Group, cfg: MyConfig) => {
+    const template = group.template;
+    const icon = templateIcon(cfg.template_name);
+    const label = labelOf(cfg);
+    const state = statuses[cfg.id] || (cfg.last_error ? 'error' : 'idle');
+    const style = STATE_STYLE[state] || STATE_STYLE.idle;
+    const result = results[cfg.id];
+    const toolCount = template?.tool_count ?? 0;
+    const stats = usage[cfg.id];
+    const open = !!statsOpen[cfg.id];
+
+    return (
+      <div key={cfg.id} className="card p-4 sm:p-5">
+        <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3 mb-3">
+          <div className="flex items-start gap-3 min-w-0">
+            <span className="well w-11 h-11 shrink-0 flex items-center justify-center">
+              {icon ? (
+                <Image src={icon} alt="" width={26} height={26} className="object-contain" />
+              ) : (
+                <PlugZap size={20} className="text-ink-faint" />
+              )}
+            </span>
+            <div className="min-w-0">
+              <p className="font-pixel font-bold text-ink truncate">{label}</p>
+              <p className="text-[13px] text-ink-dim font-console truncate">
+                {template?.name || cfg.template_name}
+                {cfg.last_used_at
+                  ? ` \u00b7 last used ${new Date(cfg.last_used_at).toLocaleDateString()}`
+                  : ' \u00b7 never used'}
+              </p>
+              <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
+                <span className={`chip ${style.chip}`}>
+                  <span className={`led ${style.led}`} />
+                  {style.label}
+                </span>
+                <span className="chip chip-lilac">{toolCount} tools</span>
+                {template?.hosted && <span className="chip">{'hosted \u00b7 no sidecar'}</span>}
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap shrink-0 lg:self-start">
+            <button
+              onClick={() => runTest(cfg)}
+              disabled={testingId === cfg.id}
+              className="btn btn-ghost px-3 py-2 text-xs flex items-center gap-1.5"
+            >
+              <FlaskConical size={14} /> {testingId === cfg.id ? 'Testing...' : 'Run Live Test'}
+            </button>
+            <button
+              onClick={() => runDiscover(cfg)}
+              disabled={discoveringId === cfg.id}
+              title="Re-capture the tool schemas from the upstream server"
+              className="btn btn-ghost px-3 py-2 text-xs flex items-center gap-1.5"
+            >
+              {discoveringId === cfg.id ? (
+                <Loader2 size={14} className="animate-spin" />
+              ) : (
+                <Radar size={14} />
+              )}
+              {discoveringId === cfg.id ? 'Discovering...' : 'Discover Tools'}
+            </button>
+            <button onClick={() => openEdit(cfg)} className="btn-icon" title="Edit MCP Server">
+              <Pencil size={15} />
+            </button>
+            <button onClick={() => disconnect(cfg)} className="btn-icon" title="Disconnect">
+              <Trash2 size={16} />
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="text-ink-dim flex items-center gap-1 shrink-0">
+            <ExternalLink size={13} />
+          </span>
+          <code className="well flex-1 text-[13px] px-3 py-2 text-eepy-sage break-all font-console leading-snug">
+            {fullProxyUrl(cfg)}
+          </code>
+          <button onClick={() => copyUrl(cfg)} className="btn-icon" title="Copy proxy URL">
+            {copiedId === cfg.id ? <Check size={16} className="text-eepy-sage" /> : <Copy size={16} />}
+          </button>
+        </div>
+
+        {result && (
+          <p
+            className={`text-sm mt-3 p-2.5 font-body border-l-4 ${
+              result.status === 'ok'
+                ? 'text-eepy-sage border-eepy-sage bg-eepy-sage/5'
+                : result.status === 'running'
+                  ? 'text-ink-soft border-night-border bg-night-raise/40'
+                  : 'text-eepy-ember border-eepy-ember bg-eepy-ember/5'
+            }`}
+          >
+            {result.detail}
+          </p>
+        )}
+
+        <div className="mt-4">
+          <button
+            onClick={() => toggleStats(cfg)}
+            className="btn btn-ghost px-2.5 py-1.5 text-[11px] flex items-center gap-1.5"
+          >
+            {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />} Previous 30 day stats
+          </button>
+          {open && (
+            <div className="mt-3">
+              <div className="flex gap-3 flex-wrap mb-3">
+                <div className="well pixel-caps p-3 min-w-40 [--cap:theme('colors.eepy.blush')]">
+                  <span className="label-pixel">Eepy API Calls</span>
+                  <span className="block font-pixel font-bold text-2xl text-eepy-cream leading-tight">
+                    {statText(stats?.calls)}
+                  </span>
+                </div>
+                <div className="well pixel-caps p-3 min-w-40 [--cap:theme('colors.eepy.blush')]">
+                  <span className="label-pixel">MCP Responses</span>
+                  <span className="block font-pixel font-bold text-2xl text-eepy-cream leading-tight">
+                    {statText(stats?.responses)}
+                  </span>
+                </div>
+              </div>
+              <span className="label-pixel">API calls (by day)</span>
+              <div className="well pixel-caps p-3 [--cap:theme('colors.eepy.lilac')]">
+                <UsageChart series={stats?.series ?? null} />
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const editTemplate = editTarget
+    ? templates.find((t) => t.id === editTarget.template_name)
+    : undefined;
+
+  return (
+    <div className="space-y-5">
+      {groups.map((group) => {
+        const icon = templateIcon(group.templateId);
+        const multi = group.rows.length > 1;
+        return (
+          <section
+            key={group.templateId}
+            className="panel pixel-caps p-4 sm:p-6 [--cap:theme('colors.eepy.sage')]"
+          >
+            {multi && (
+              <div className="flex items-center gap-3 flex-wrap mb-4">
+                <span className="well w-11 h-11 shrink-0 flex items-center justify-center">
+                  {icon ? (
+                    <Image src={icon} alt="" width={26} height={26} className="object-contain" />
+                  ) : (
+                    <PlugZap size={20} className="text-ink-faint" />
+                  )}
+                </span>
+                <span className="font-pixel font-bold text-lg text-ink">
+                  {group.template?.name || group.templateId}
+                </span>
+                <span className="chip">{group.rows.length} instances</span>
+              </div>
+            )}
+            <div className="space-y-4">{group.rows.map((cfg) => renderCard(group, cfg))}</div>
+          </section>
+        );
+      })}
+
+      {editTarget && editTemplate && (
+        <MCPConnectionWizard
+          templateId={editTemplate.id}
+          templateName={editTemplate.name}
+          schema={editTemplate.config_schema}
+          authMode={editTemplate.auth_mode}
+          isEdit
+          initialValues={editPrefill}
+          instanceKey={editTarget.instance_key}
+          instanceLabel={editTarget.name_display || ''}
+          onSuccess={() => {
+            setEditTarget(null);
+            setEditPrefill({});
+            onChanged();
+          }}
+          onClose={() => {
+            setEditTarget(null);
+            setEditPrefill({});
+          }}
+        />
+      )}
+    </div>
+  );
+}

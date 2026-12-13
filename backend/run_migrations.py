@@ -78,6 +78,15 @@ def run_migration() -> None:
 
                 credentials_json JSONB NOT NULL,     # ENCRYPTED using Fernet + MCP_ENCRYPTION_KEY ⚠️❗⏺️🔐
 
+                -- Multi-instance: one row per (owner, template, instance).
+                -- NULL/empty instance_key = the PRIMARY instance (every legacy row);
+                -- otherwise a normalized lowercase [a-z0-9-] key (max 32) that rides
+                -- /api/mcp/proxy/{template}/inst/{key}/{tool} and the native MCP tool
+                -- name {template}__{key}__{tool}. last_error holds the per-instance
+                -- connection-test / discovery failure (NULL = clean).
+                instance_key VARCHAR(32),
+                last_error VARCHAR(1000),
+
                 is_active BOOLEAN DEFAULT TRUE NOT NULL,   # Toggle on/off without deleting ✅✅✨
                 last_used_at TIMESTAMP WITH TIME ZONE,      -- Usage tracking for monetization later 💰📊
 

@@ -31,12 +31,24 @@ interface Props {
   isEdit?: boolean;
   /** Non-secret credential values to prefill the form with (edit mode). */
   initialValues?: Record<string, string>;
+  /** Multi-instance: the instance key this wizard writes (null = the primary
+   *  instance). OMITTED = the plain connect flow (the MCP Library cards), which
+   *  registers the primary instance and shows no instance fields. */
+  instanceKey?: string | null;
+  /** Multi-instance edit: the instance's current label (prefills the field). */
+  instanceLabel?: string;
   onSuccess: (result: { configId: number; proxyUrl: string }) => void;
   onClose: () => void;
 }
 
-export default function MCPConnectionWizard({ templateId, templateName, schema, authMode, isEdit, initialValues, onSuccess, onClose }: Props) {
+export default function MCPConnectionWizard({ templateId, templateName, schema, authMode, isEdit, initialValues, instanceKey, instanceLabel, onSuccess, onClose }: Props) {
   const [formData, setFormData] = useState<Record<string, string>>(initialValues || {});
+  const [label, setLabel] = useState(instanceLabel || '');
+  // Instance mode = a specific instance is targeted (edit from a card). The
+  // library's Connect flow leaves it undefined and behaves exactly as before.
+  const instanceMode = instanceKey !== undefined;
+  const proxyUrlFor = () =>
+    instanceKey ? `/api/mcp/proxy/${templateId}/inst/${instanceKey}` : `/api/mcp/proxy/${templateId}`;
   const [showPasswords, setShowPasswords] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -48,6 +60,34 @@ export default function MCPConnectionWizard({ templateId, templateName, schema, 
 
   const isPassword = (key: string) => properties[key]?.type === 'password';
   const isBoolean = (key: string) => properties[key]?.type === 'boolean';
+
+  // The instance identity block (multi-instance edit only): the label is
+  // editable, the KEY is locked - it is part of the proxy URL and the MCP tool
+  // names an agent may already be using, so renaming it means reconnecting.
+  const renderInstanceFields = () =>
+    !instanceMode ? null : (
+      <div className="space-y-4">
+        <div>
+          <label className="label-pixel">Instance label</label>
+          <input
+            type="text"
+            className="input-pixel"
+            value={label}
+            placeholder="e.g. Prod (ep20)"
+            onChange={(e) => setLabel(e.target.value)}
+          />
+        </div>
+        <div>
+          <label className="label-pixel">Instance key</label>
+          <input type="text" className="input-pixel" value={instanceKey || 'primary'} readOnly />
+          <p className="text-xs text-ink-dim mt-1.5 font-body">
+            {instanceKey
+              ? 'The instance key cannot be changed after connecting (it is part of your proxy URL) — disconnect and connect again to change it.'
+              : 'This is the primary instance of the integration, so it keeps the plain /proxy/{template}/... URL.'}
+          </p>
+        </div>
+      </div>
+    );
 
   // The schema-driven field list (shared by the plain form and the
   // OAuth-with-fields flow, e.g. a per-tenant client ID field).
@@ -141,13 +181,15 @@ export default function MCPConnectionWizard({ templateId, templateName, schema, 
       if (!res.ok) {
         throw new Error(data.detail || `Backend returned ${res.status}`);
       }
-      const rows: { id: number; template_name?: string }[] =
+      const rows: { id: number; template_name?: string; instance_key?: string | null }[] =
         Array.isArray(data) ? data : data.configs || [];
-      const row = rows.find((c) => c.template_name === templateId);
+      const row = instanceMode
+        ? rows.find((c) => c.template_name === templateId && (c.instance_key || null) === (instanceKey || null))
+        : rows.find((c) => c.template_name === templateId);
       if (!row) {
         throw new Error('Connection not found — finish the login in the opened tab, then try again.');
       }
-      onSuccess({ configId: row.id, proxyUrl: `/api/mcp/proxy/${templateId}` });
+      onSuccess({ configId: row.id, proxyUrl: proxyUrlFor() });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -179,7 +221,12 @@ export default function MCPConnectionWizard({ templateId, templateName, schema, 
         },
         body: JSON.stringify({
           template_id: templateId,
-          display_name: `${templateName} connection`,
+          // Instance mode upserts THAT instance's row (blank label keeps the
+          // stored one); the plain connect flow labels the new primary row.
+          display_name: instanceMode ? label.trim() || undefined : `${templateName} connection`,
+          ...(instanceMode
+            ? { instance_key: instanceKey || '', name_display: label.trim() || undefined }
+            : {}),
           credentials_json: formData,
         }),
       });
@@ -195,7 +242,7 @@ export default function MCPConnectionWizard({ templateId, templateName, schema, 
         await startOAuth();
         return;
       }
-      onSuccess({ configId: data.id, proxyUrl: data.proxy_url || `/api/mcp/proxy/${templateId}` });
+      onSuccess({ configId: data.id, proxyUrl: data.proxy_url || proxyUrlFor() });
     } catch (err) {
       // Error strings from the backend are safe (no secrets in them by design).
       setError(err instanceof Error ? err.message : String(err));
@@ -233,6 +280,7 @@ export default function MCPConnectionWizard({ templateId, templateName, schema, 
             </p>
             {hasFields && !oauthDone && (
               <form id="mcp-cred-form" onSubmit={handleSubmit} className="space-y-4">
+                {renderInstanceFields()}
                 {renderFields()}
                 <button type="submit" disabled={loading} className="btn btn-blush w-full py-3">
                   {loading ? (
@@ -271,6 +319,7 @@ export default function MCPConnectionWizard({ templateId, templateName, schema, 
         ) : (
         <form onSubmit={handleSubmit}>
           <div className="space-y-4 mb-6">
+            {renderInstanceFields()}
             {renderFields()}
           </div>
 

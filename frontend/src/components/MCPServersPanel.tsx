@@ -1,8 +1,10 @@
 'use client';
 
 // Shared content for the two MCP nav sections (see app/dashboard/servers/):
-//   - mode "mine":    /dashboard/servers         -> your active connections
-//                    (unified proxy URL, live connection test, disconnect)
+//   - mode "mine":    /dashboard/servers         -> your active connections, one
+//                    card per INSTANCE grouped per integration. The rendering
+//                    lives in MyMcpServersSections (multi-instance cards, per-card
+//                    discovery, collapsible stats); this file owns the fetches.
 //   - mode "library": /dashboard/servers/library -> the browsable, searchable
 //                    catalog of admin-approved templates. "Connect" opens a
 //                    schema-driven wizard that stores credentials (encrypted
@@ -18,31 +20,17 @@ import Link from 'next/link';
 import {
   Loader2,
   PlugZap,
-  Copy,
   Check,
-  FlaskConical,
   ShieldCheck,
-  ExternalLink,
-  Trash2,
-  Wifi,
-  WifiOff,
   Search,
   Radar,
-  Library,
   Info,
 } from 'lucide-react';
 import { getApiUrl } from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
 import { Template, authHeaders, templateIcon } from '@/lib/mcp';
 import MCPConnectionWizard from '@/src/components/MCPConnectionWizard';
-
-interface MyConfig {
-  id: number;
-  template_name: string;
-  name_display: string | null;
-  is_active: boolean;
-  last_used_at: string | null;
-}
+import MyMcpServersSections, { type MyConfig } from '@/src/components/MyMcpServersSections';
 
 interface DiscoveryRow {
   id: string;
@@ -63,11 +51,6 @@ export default function MCPServersPanel({ mode }: Props) {
   const [error, setError] = useState('');
 
   const [wizardTemplate, setWizardTemplate] = useState<Template | null>(null);
-
-  // Per-config ephemeral UI state.
-  const [copiedId, setCopiedId] = useState<number | null>(null);
-  const [testingId, setTestingId] = useState<number | null>(null);
-  const [testResults, setTestResults] = useState<Record<number, { status: string; detail: string }>>({});
 
   // Search box for the (potentially long) integration library.
   const [search, setSearch] = useState('');
@@ -175,59 +158,6 @@ export default function MCPServersPanel({ mode }: Props) {
     if (mode === 'library') loadDiscovery();
   }, [mode, loadDiscovery]);
 
-  const runTest = useCallback(async (templateName: string, configId: number, displayName?: string) => {
-    setTestingId(configId);
-    setTestResults((prev) => ({ ...prev, [configId]: { status: 'testing', detail: `Contacting ${displayName || templateName}...` } }));
-    try {
-      const res = await fetch(`${getApiUrl()}/api/mcp/config/${templateName}/test`, {
-        method: 'POST',
-        headers: authHeaders(),
-      });
-      const data = await res.json().catch(() => ({}));
-      setTestResults((prev) => ({
-        ...prev,
-        [configId]: { status: data.status || (res.ok ? 'ok' : 'failed'), detail: data.detail || `HTTP ${res.status}` },
-      }));
-    } catch {
-      setTestResults((prev) => ({ ...prev, [configId]: { status: 'failed', detail: 'Could not reach the backend.' } }));
-    } finally {
-      setTestingId(null);
-    }
-  }, []);
-
-  const disconnect = useCallback(
-    async (templateName: string, configId: number) => {
-      const res = await fetch(`${getApiUrl()}/api/mcp/config/${templateName}`, {
-        method: 'DELETE',
-        headers: authHeaders(),
-      });
-      if (res.ok) {
-        setConfigs((prev) => prev.filter((c) => c.id !== configId));
-        setTestResults((prev) => {
-          const next = { ...prev };
-          delete next[configId];
-          return next;
-        });
-      } else {
-        setTestResults((prev) => ({ ...prev, [configId]: { status: 'failed', detail: 'Failed to disconnect.' } }));
-      }
-    },
-    []
-  );
-
-  const proxyUrl = (templateName: string) => `/api/mcp/proxy/${templateName}`;
-
-  const copyUrl = (templateName: string, configId: number) => {
-    const full = typeof window !== 'undefined' ? `${window.location.origin}${proxyUrl(templateName)}` : proxyUrl(templateName);
-    navigator.clipboard
-      .writeText(full)
-      .then(() => {
-        setCopiedId(configId);
-        setTimeout(() => setCopiedId(null), 1500);
-      })
-      .catch(() => {});
-  };
-
   const title = mode === 'library' ? 'MCP Library' : 'My MCP Servers';
   const subtitle =
     mode === 'library'
@@ -266,7 +196,9 @@ export default function MCPServersPanel({ mode }: Props) {
         </div>
       )}
 
-      {loading ? (
+      {/* mode "mine" keeps its own loading state so a Refresh never unmounts the
+          section (the per-instance stats open/closed state lives there). */}
+      {loading && mode !== 'mine' ? (
         <div className="flex items-center justify-center py-24 text-ink-faint">
           <Loader2 className="animate-spin mr-3" size={20} />
           <span className="font-pixel font-bold">Loading integrations...</span>
@@ -426,91 +358,13 @@ export default function MCPServersPanel({ mode }: Props) {
           )}
         </>
       ) : (
-        /* My MCP Servers (active connections) */
-        <section className="panel pixel-caps p-4 sm:p-6 md:p-8 [--cap:theme('colors.eepy.sage')]">
-          {configs.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-12 text-center space-y-2 border-2 border-dashed border-night-border">
-              <p className="text-ink-faint font-body text-sm italic">No servers connected yet.</p>
-              <Link
-                href="/dashboard/servers/library"
-                className="btn btn-ghost px-4 py-2 text-xs mt-1 flex items-center gap-1.5"
-              >
-                <Library size={14} /> Browse the MCP Library
-              </Link>
-            </div>
-          ) : (
-            <div className="space-y-4">
-              {configs.map((config) => {
-                const result = testResults[config.id];
-                const isTemplate = templates.find((t) => t.id === config.template_name);
-                return (
-                  <div key={config.id} className="card p-4 sm:p-5">
-                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 mb-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className={`well p-2 shrink-0 ${config.is_active ? 'text-eepy-sage' : 'text-ink-dim'}`}>
-                          {config.is_active ? <Wifi size={18} /> : <WifiOff size={18} />}
-                        </div>
-                        <div className="min-w-0">
-                          <p className="font-pixel font-bold text-ink truncate">
-                            {isTemplate?.name || config.name_display || config.template_name}
-                          </p>
-                          <p className="text-[13px] text-ink-dim font-console truncate">
-                            {config.template_name}
-                            {config.last_used_at ? ` · last used ${new Date(config.last_used_at).toLocaleDateString()}` : ' · never used'}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0 self-end lg:self-auto">
-                        <button
-                          onClick={() => runTest(config.template_name, config.id, isTemplate?.name || config.name_display || config.template_name)}
-                          disabled={testingId === config.id}
-                          className="btn btn-ghost px-3 py-2 text-xs flex items-center gap-1.5"
-                        >
-                          <FlaskConical size={14} /> {testingId === config.id ? 'Testing...' : 'Run Live Test'}
-                        </button>
-                        <button
-                          onClick={() => disconnect(config.template_name, config.id)}
-                          className="btn-icon"
-                          title="Disconnect"
-                        >
-                          <Trash2 size={16} />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="text-ink-dim flex items-center gap-1 shrink-0">
-                        <ExternalLink size={13} />
-                      </span>
-                      <code className="well flex-1 text-[15px] px-3 py-2 text-eepy-sage break-all font-console leading-snug">
-                        {typeof window !== 'undefined' ? `${window.location.origin}${proxyUrl(config.template_name)}` : proxyUrl(config.template_name)}
-                      </code>
-                      <button
-                        onClick={() => copyUrl(config.template_name, config.id)}
-                        className="btn-icon"
-                        title="Copy proxy URL"
-                      >
-                        {copiedId === config.id ? <Check size={16} className="text-eepy-sage" /> : <Copy size={16} />}
-                      </button>
-                    </div>
-
-                    {result && (
-                      <p
-                        className={`text-sm mt-3 p-2.5 font-body border-l-4 ${
-                          result.status === 'ok'
-                            ? 'text-eepy-sage border-eepy-sage bg-eepy-sage/5'
-                            : 'text-eepy-ember border-eepy-ember bg-eepy-ember/5'
-                        }`}
-                      >
-                        {result.detail}
-                      </p>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
+        /* My MCP Servers (active connections, one card per instance) */
+        <MyMcpServersSections
+          configs={configs}
+          templates={templates}
+          loading={loading}
+          onChanged={refresh}
+        />
       )}
 
       {wizardTemplate && (

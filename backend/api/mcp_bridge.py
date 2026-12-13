@@ -1107,6 +1107,17 @@ def kill_instance(key: str) -> bool:
     return True
 
 
+def has_live_sidecar(user_id: int, template_id: str, credentials: dict[str, Any]) -> bool:
+    """Is there a LIVE sidecar on this node for (user, template, credentials)?
+
+    Same identity rule as spawn/reuse (key_for): the bridge key hashes the exact
+    credential values, so two instances of a template that share credentials
+    share one sidecar and both report "connected". Sync + read-only (a dict
+    lookup on the in-memory registry): safe to call from a threadpool route.
+    """
+    return key_for(user_id, template_id, credentials) in _REGISTRY
+
+
 def kill_instances_for_user(user_id: int, template_id: str) -> int:
     """Tear down every live sidecar holding THIS user's credentials for a
     template. Called when the user deletes their config: a running sidecar
