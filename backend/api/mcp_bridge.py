@@ -333,6 +333,34 @@ _REGISTRY: dict[str, Instance] = {}
 # table is tiny and bounded by users x templates x credential generations.
 _KEY_LOCKS: dict[str, asyncio.Lock] = {}
 
+# Retired bridge keys (F15): a key marked dead must never be REUSED or
+# re-spawned - it closes the spawn-after-kill window on config delete (the
+# route marks the key dead BEFORE the delete commit and kills AFTER, so a
+# concurrent call can neither reuse the live sidecar nor spawn a fresh one
+# from deleted credentials). Re-registering the SAME credentials clears the
+# marker (the key is a pure hash of user+template+creds, so "same creds"
+# recomputes to the same key). Bounded in practice by the number of deletes
+# between restarts; a dead key is at most one 64-char hash.
+_DEAD_KEYS: set[str] = set()
+
+
+def mark_dead(key: str) -> None:
+    """Retire a bridge key: its sidecars must not be reused or re-spawned.
+
+    Called BEFORE the config-delete commit so the kill-after window has no
+    re-spawn hole. See ``_DEAD_KEYS``.
+    """
+    _DEAD_KEYS.add(key)
+
+
+def clear_dead(key: str) -> None:
+    """Un-retire a key (re-register of the same credentials revives it)."""
+    _DEAD_KEYS.discard(key)
+
+
+def is_dead(key: str) -> bool:
+    return key in _DEAD_KEYS
+
 
 def _key_lock(key: str) -> asyncio.Lock:
     lock = _KEY_LOCKS.get(key)
@@ -1203,6 +1231,19 @@ async def acquire_instance(user: User, template: MCPTemplate,
     # liveness check and teardown are blocking (Docker API / proc.wait), so
     # they run in worker threads.
     async with _key_lock(key):
+        if key in _DEAD_KEYS:
+            # F15: this key's credentials were deleted - neither reuse the
+            # live handle nor spawn a fresh sidecar from deleted credentials.
+            # Drop any leftover handle first, then fail cleanly (the caller
+            # must re-connect). The marker is cleared on re-register of the
+            # same credentials (clear_dead), so reconnecting revives the key.
+            existing = _REGISTRY.get(key)
+            if existing is not None:
+                await asyncio.to_thread(kill_instance, key)
+            raise BridgeError(
+                "This connection's sidecar was retired (its config was deleted). "
+                "Re-connect the integration to use it again."
+            )
         existing = _REGISTRY.get(key)
         if existing is not None:
             if not existing.ephemeral and await asyncio.to_thread(_proc_alive, existing):
@@ -1445,7 +1486,10 @@ async def discover_tools_for_template(db: Session, user: User, template: MCPTemp
     cfg = _runtime_config(template)
     env = _sidecar_env(cfg, map_env(cfg, credentials))
     headers = _sidecar_headers(cfg, env)
-    probe_key = "probe-" + key_for(0, template.id, credentials)[:32]
+    # The probe key is scoped to the CALLING user (F14): two users holding the
+    # SAME credentials for a template no longer collide on one ephemeral probe
+    # key (which would let one user's discovery ride another's sidecar).
+    probe_key = "probe-" + key_for(user.id, template.id, credentials)[:32]
     try:
         inst = await spawn_instance(template, probe_key, env, ephemeral=True, headers=headers)
     except BridgeError as exc:
@@ -1456,11 +1500,13 @@ async def discover_tools_for_template(db: Session, user: User, template: MCPTemp
     except Exception as exc:
         tail = await asyncio.to_thread(_docker_log_tail, inst) if inst.kind == "docker" else ""
         await asyncio.to_thread(kill_instance, probe_key)
+        # F14: the sidecar log tail stays in the backend logger - the
+        # user-facing 502 detail is generic (the tail can carry upstream
+        # noise; the route surfaces the handshake cause only).
         logger.error(f"mcp-bridge: discovery handshake failed for {template.id}: {exc} {tail}")
         detail = str(exc) if isinstance(exc, BridgeError) else (
             f"MCP handshake with sidecar failed ({exc.__class__.__name__}).")
-        raise HTTPException(status_code=502,
-                            detail=(detail + (f" Sidecar logs: {tail}" if tail else ""))[:2000]) from exc
+        raise HTTPException(status_code=502, detail=detail[:2000]) from exc
     try:
         tools = await list_tools(sess.session)
     except Exception as exc:

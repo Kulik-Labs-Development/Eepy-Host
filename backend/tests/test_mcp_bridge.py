@@ -52,10 +52,19 @@ def test_proxy_tool_error_is_reported_not_swallowed(client, auth_user, fake_temp
 
 
 def test_proxy_unknown_tool(client, auth_user, fake_template_id):
+    """An unknown tool is rejected at the proxy with a 404 + the allowed list.
+
+    Since the register auto-capture (F18) + per-connection capture (F6), the
+    caller's row carries a captured tool list, so the proxy's tool check knows
+    the upstream's real surface and answers 404 instead of forwarding the
+    unknown name to the sidecar (which used to surface as a 502 JSON-RPC
+    error when nothing had been discovered yet).
+    """
     r = client.post(f"/api/mcp/proxy/{fake_template_id}/nope",
                     headers=_h(auth_user["token"]), json={})
-    assert r.status_code == 502, r.text
-    assert "rejected" in r.json()["detail"]
+    assert r.status_code == 404, r.text
+    assert "Unknown tool 'nope'" in r.json()["detail"]
+    assert "list_items" in r.headers.get("X-Allowed-Tools", "")
 
 
 def test_proxy_requires_active_connection(client, fake_template_id):

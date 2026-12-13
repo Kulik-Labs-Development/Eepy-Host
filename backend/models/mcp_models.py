@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, Boolean, Column, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, Column, DateTime, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import text as sa_text
 
 from database import Base
 
@@ -67,6 +68,32 @@ class UserMCPConfig(Base):
 
     __tablename__ = 'user_mcp_configs'
 
+    # F9: uniqueness is enforced by PARTIAL unique indexes, not a blanket one:
+    #   - one PRIMARY (unkeyed: NULL or '') row per (owner, template)
+    #   - one row per (owner, template, instance_key) for keyed instances
+    # The app treats NULL and '' as the same primary, so both ride the first
+    # index. Fresh installs get these from create_all (the model); existing
+    # installs get them via the sync_database_schema roll-forward in main.py
+    # (same names, CREATE UNIQUE INDEX IF NOT EXISTS). A duplicate register
+    # (two concurrent saves of one instance) surfaces as an IntegrityError the
+    # route maps to a 409 - never an arbitrary .first() later.
+    __table_args__ = (
+        Index(
+            "uq_user_mcp_configs_primary_instance",
+            "owner_id", "template_name",
+            unique=True,
+            sqlite_where=sa_text("(instance_key IS NULL OR instance_key = '')"),
+            postgresql_where=sa_text("(instance_key IS NULL OR instance_key = '')"),
+        ),
+        Index(
+            "uq_user_mcp_configs_instance_key",
+            "owner_id", "template_name", "instance_key",
+            unique=True,
+            sqlite_where=sa_text("instance_key IS NOT NULL"),
+            postgresql_where=sa_text("instance_key IS NOT NULL"),
+        ),
+    )
+
     id = Column(Integer, primary_key=True, index=True)
     owner_id = Column(Integer, ForeignKey('users.id', ondelete="CASCADE"), nullable=False)  # Reference to User table
 
@@ -89,6 +116,20 @@ class UserMCPConfig(Base):
     # never credential values). NULL = no recorded error; the dashboard renders
     # the row as "Error" while it is set. Cleared on a successful save/test/discovery.
     last_error = Column(String(1000), nullable=True)
+
+    # Per-CONNECTION tool capture (the user-facing discover route + the
+    # best-effort auto-capture after register write HERE; the superuser route
+    # keeps writing the template's `discovered_tools` - the official capture).
+    # When set, this row's capture is the EFFECTIVE tool schema for that
+    # instance: the proxy tool check, the OpenAPI spec entries and the native
+    # MCP tools/list all prefer it over the template row.
+    discovered_tools_json = Column(JSON, nullable=True)
+    # When this row's capture was taken (drives the card's captured/stale
+    # badge: stale = the template's official capture moved after this one).
+    tools_captured_at = Column(DateTime, nullable=True)
+    # The last capture attempt for this row failed (auto- or manual).
+    # Cleared by the next successful capture. NULL = never failed.
+    discovery_failed = Column(Boolean, nullable=True)
 
     created_at = Column(DateTime, default=_utcnow)
     updated_at = Column(DateTime, onupdate=_utcnow)

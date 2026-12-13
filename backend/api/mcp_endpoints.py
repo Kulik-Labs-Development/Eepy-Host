@@ -34,10 +34,11 @@ from typing import Any
 
 import httpx
 from cryptography.fernet import InvalidToken
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from api import (
@@ -46,7 +47,7 @@ from api import (
     signed_files,
 )
 from auth import decode_access_token, verify_password
-from database import User, get_db
+from database import SessionLocal, User, get_db
 from models.mcp_models import MCPTemplate, MCPUserToolKey, UserMCPConfig
 from utils import rate_limit
 from utils.crypto import decrypt_credentials, decrypt_secret, encrypt_credentials, encrypt_secret
@@ -109,9 +110,12 @@ class TemplateOut(BaseModel):
     auth_mode: str | None = None  # "oauth" = per-user OAuth login (hosted remote MCP), else None
 
     # Template-level facts the "My MCP Servers" cards render: the captured tool
-    # count (0 until admin/user discovery stores schemas) and whether the
-    # template runs as a hosted remote MCP (no sidecar of ours to spawn).
+    # count (0 until admin/user discovery stores schemas), the runtime (the
+    # cards hide tool discovery for anything but a sidecar-backed mcp-server),
+    # and whether the template runs as a HOSTED remote MCP (runtime_config.url:
+    # no sidecar of ours to spawn - the native runtime is NOT "hosted").
     tool_count: int = 0
+    runtime: str = "native"
     hosted: bool = False
 
 
@@ -121,6 +125,9 @@ class ConfigOut(BaseModel):
     name_display: str | None
     instance_key: str | None = None  # None = the primary instance
     last_error: str | None = None     # last connection-test / discovery failure (NULL = clean)
+    # The per-connection tool-capture badge (F18): "captured" / "stale" /
+    # "failed" / None (nothing captured or attempted yet - the card hides it).
+    discovery_state: str | None = None
     is_active: bool
     created_at: datetime | None
     last_used_at: datetime | None
@@ -129,13 +136,65 @@ class ConfigOut(BaseModel):
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-def _config_to_out(cfg: UserMCPConfig) -> ConfigOut:
+def _parse_row_capture(raw: Any) -> list[dict[str, Any]] | None:
+    """A config row's stored per-connection capture as a tool list, or None.
+
+    NULL (never captured) and anything that is not a non-empty list of tool
+    dicts (corrupt / legacy) both read as "no capture" so the template's
+    official capture stays the effective schema.
+    """
+    if isinstance(raw, list) and raw:
+        tools = [t for t in raw if isinstance(t, dict) and t.get("name")]
+        if tools:
+            return tools
+    return None
+
+
+def _effective_tools(row_capture: Any, template: MCPTemplate) -> list[dict[str, Any]]:
+    """The tools/list schemas EFFECTIVE for one connection (F6).
+
+    The row's own per-connection capture wins when present; otherwise the
+    template's admin-discovered capture (the official one) is the schema.
+    """
+    capture = _parse_row_capture(row_capture)
+    if capture:
+        return capture
+    return [t for t in (template.discovered_tools or []) if isinstance(t, dict) and t.get("name")]
+
+
+def _discovery_state(cfg: UserMCPConfig, template: MCPTemplate | None) -> str | None:
+    """The card's per-connection capture badge (F18): captured / stale / failed.
+
+    captured: the row's own capture exists and is not older than the
+              template's official capture.
+    stale:    the template's official capture moved AFTER this row's capture
+              (the upstream may have changed since - re-capture to refresh).
+    failed:   the last capture attempt failed and no capture is stored.
+    None:     nothing captured or attempted yet (the card hides the badge).
+    """
+    if _parse_row_capture(cfg.discovered_tools_json):
+        disc_at = template.tools_discovered_at if template else None
+        cap_at = cfg.tools_captured_at
+        if disc_at is not None and cap_at is not None:
+            try:
+                if disc_at > cap_at:
+                    return "stale"
+            except TypeError:
+                pass  # mixed naive/aware timestamps: treat the capture as fresh
+        return "captured"
+    if cfg.discovery_failed:
+        return "failed"
+    return None
+
+
+def _config_to_out(cfg: UserMCPConfig, template: MCPTemplate | None = None) -> ConfigOut:
     return ConfigOut(
         id=cfg.id,
         template_name=cfg.template_name,
         name_display=cfg.name_display,
         instance_key=(cfg.instance_key or None),
         last_error=cfg.last_error,
+        discovery_state=_discovery_state(cfg, template),
         is_active=cfg.is_active,
         created_at=cfg.created_at,
         last_used_at=cfg.last_used_at,
@@ -192,11 +251,13 @@ def _instance_row(db: Session, user: User, template_id: str,
                   instance: str | None = None) -> UserMCPConfig | None:
     """The user's config row for (user, template, instance).
 
-    instance=None resolves the PRIMARY row: an unkeyed row (NULL/empty
-    instance_key) is preferred, oldest first - which is every legacy row - and
-    falls back to the oldest row overall so a user who only ever created keyed
-    instances still has a primary shape to call. An explicit instance key
-    matches that row exactly (404 upstream when absent).
+    instance=None resolves the PRIMARY row: the UNKEYED row (NULL/empty
+    instance_key), oldest first - which is every legacy row. There is NO
+    fallback to a keyed row (F3): an unscoped request resolves the unkeyed row
+    ONLY, and a user who only ever created keyed instances gets the caller's
+    404 with explicit addressing guidance instead of a silent repoint onto an
+    arbitrary instance. An explicit instance key matches that row exactly
+    (404 upstream when absent).
     """
     query = db.query(UserMCPConfig).filter(
         UserMCPConfig.owner_id == user.id,
@@ -204,13 +265,11 @@ def _instance_row(db: Session, user: User, template_id: str,
     )
     if instance:
         return query.filter(UserMCPConfig.instance_key == instance).first()
-    ordered = query.order_by(UserMCPConfig.created_at.asc(), UserMCPConfig.id.asc())
-    primary = (
+    return (
         query.filter(or_(UserMCPConfig.instance_key.is_(None), UserMCPConfig.instance_key == ""))
         .order_by(UserMCPConfig.created_at.asc(), UserMCPConfig.id.asc())
         .first()
     )
-    return primary or ordered.first()
 
 
 def _instance_row_for_write(db: Session, user: User, template_id: str,
@@ -267,6 +326,22 @@ def _load_active_creds(db: Session, user: User, template_id: str,
     """
     cfg = _instance_row(db, user, template_id, instance)
     if not cfg or not cfg.is_active:
+        if instance is None and cfg is None:
+            # F3: no unkeyed row and the request was unscoped - say so
+            # explicitly (and how to address a keyed instance) instead of a
+            # bare "no connection": the user may well HAVE connections, they
+            # are just all keyed.
+            keyed = sorted(_instance_keys_for_template(db, user, template_id))
+            if keyed:
+                raise HTTPException(
+                    status_code=404,
+                    detail=(
+                        f"No primary instance for '{template_id}': this account only has keyed "
+                        f"instances ({', '.join(keyed)}). Address one via ?instance=<key> on the "
+                        f"config routes, or call it at "
+                        f"/api/mcp/proxy/{template_id}/inst/<key>/<tool>."
+                    ),
+                )
         raise HTTPException(status_code=404, detail=f"No active {template_id} connection for this user.")
     try:
         return decrypt_credentials(cfg.credentials_json)
@@ -396,12 +471,14 @@ def get_current_user_or_key(request: Request, db: Session = Depends(get_db)) -> 
 
 
 def _proxy_context(db: Session, user: User, template_id: str,
-                   instance: str | None = None) -> tuple[MCPTemplate, dict[str, str], User]:
+                   instance: str | None = None) -> tuple[MCPTemplate, dict[str, str], User, UserMCPConfig | None]:
     """The shared sync core behind every proxy-shaped dependency.
 
     Rate limit -> template lookup -> credential decryption for one INSTANCE
-    (None = the primary instance). Sync on purpose: SQLAlchemy + Fernet run on
-    the threadpool, never on the event loop.
+    (None = the primary instance) + the RESOLVED config row (F7: the call path
+    bumps last_used_at on exactly this row, never an arbitrary .first()). Sync
+    on purpose: SQLAlchemy + Fernet run on the threadpool, never on the event
+    loop.
     """
     # Per-user MCP budget (default 120/min, MCP_TOOL_CALLS_PER_MINUTE):
     # this is the single shared guard for every proxy-shaped
@@ -419,14 +496,15 @@ def _proxy_context(db: Session, user: User, template_id: str,
     if not template or not template.approved_by_admin or not template.enabled_global:
         raise HTTPException(status_code=404, detail=f"Unknown template '{template_id}'.")
     creds = _load_active_creds(db, user, template_id, instance)
-    return template, creds, user
+    cfg_row = _instance_row(db, user, template_id, instance)
+    return template, creds, user, cfg_row
 
 
 def get_proxy_context(
     template_id: str,
     current_user: User = Depends(get_current_user_or_key),
     db: Session = Depends(get_db),
-) -> tuple[MCPTemplate, dict[str, str], User]:
+) -> tuple[MCPTemplate, dict[str, str], User, UserMCPConfig | None]:
     """Sync dependency (runs in the threadpool, never blocks the event loop).
 
     Loads the approved+enabled template and the caller's decrypted credentials
@@ -443,7 +521,7 @@ def get_instance_proxy_context(
     instance_key: str,
     current_user: User = Depends(get_current_user_or_key),
     db: Session = Depends(get_db),
-) -> tuple[MCPTemplate, dict[str, str], User]:
+) -> tuple[MCPTemplate, dict[str, str], User, UserMCPConfig | None]:
     """Proxy dependency for the 4-segment shape
     /api/mcp/proxy/{template}/inst/{instance_key}/{tool}.
 
@@ -458,9 +536,35 @@ def get_instance_test_context(
     instance: str | None = Query(None, description="Instance key (absent = the primary instance)."),
     current_user: User = Depends(get_current_user_or_key),
     db: Session = Depends(get_db),
-) -> tuple[MCPTemplate, dict[str, str], User]:
+) -> tuple[MCPTemplate, dict[str, str], User, UserMCPConfig | None]:
     """Connection-test dependency: instance-scoped via ?instance= (absent = primary)."""
     return _proxy_context(db, current_user, template_id, _query_instance(instance))
+
+
+def get_discover_context(
+    template_id: str,
+    instance: str | None = Query(None, description="Instance key (absent = the primary instance)."),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> tuple[MCPTemplate, UserMCPConfig]:
+    """Sync dependency for the user discovery route (F8): the template + row
+    lookups run in the threadpool (SQLAlchemy off the event loop); the route
+    itself stays async def because it awaits the ephemeral-sidecar capture."""
+    template = db.query(MCPTemplate).filter(MCPTemplate.id == template_id).first()
+    if not template or not template.approved_by_admin or not template.enabled_global:
+        raise HTTPException(status_code=404, detail=f"Template '{template_id}' is not available.")
+    if template.runtime != "mcp-server":
+        raise HTTPException(
+            status_code=400,
+            detail="This integration has no upstream tool list to capture (hosted or legacy runtime).",
+        )
+    cfg_row = _instance_row(db, current_user, template_id, _query_instance(instance))
+    if not cfg_row or not cfg_row.is_active:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No active {template_id} connection to discover tools with.",
+        )
+    return template, cfg_row
 
 
 def _generate_tool_key() -> str:
@@ -661,13 +765,18 @@ def list_templates(
 
             auth_mode="oauth" if mcp_oauth.oauth_config(t) else None,
             # Template-level facts the "My MCP Servers" cards render: the
-            # captured tool count (0 until discovery stores schemas) and whether
-            # the template is a hosted remote MCP (no sidecar of ours to spawn).
+            # captured tool count (0 until discovery stores schemas), the
+            # runtime (the cards hide tool discovery for anything but a
+            # sidecar-backed mcp-server), and the HOSTED marker - only
+            # runtime_config.url templates are "hosted" (F11: the native
+            # runtime is NOT hosted, it is the legacy in-backend path).
             tool_count=len({
                 str(x["name"]) for x in (t.discovered_tools or [])
                 if isinstance(x, dict) and x.get("name")
             }),
-            hosted=not _sidecar_backed(t),
+            runtime=t.runtime,
+            hosted=(t.runtime == "mcp-server"
+                    and bool(str((t.runtime_config or {}).get("url") or "").strip())),
         )
         for t in templates
     ]
@@ -709,9 +818,64 @@ def _remarkable_register_code(code: str) -> str:
     )
 
 
+# ---------------------------------------------------------------------------
+# Auto-discovery on register (F18): the best-effort, post-commit per-connection
+# capture. The register itself NEVER waits on it and never fails because of it.
+# ---------------------------------------------------------------------------
+def _auto_discover_eligible(template: MCPTemplate) -> bool:
+    """Should a successful register fire the background auto-capture?
+
+    Only sidecar-backed mcp-server templates: hosted remote MCPs
+    (runtime_config.url) belong to the hosted lifecycle, and per-user OAuth
+    templates have NO capturable upstream at register time (the token does not
+    exist until the provider login completes) - capturing then would only ever
+    record a failure.
+    """
+    if template.runtime != "mcp-server":
+        return False
+    rctx = template.runtime_config or {}
+    if str(rctx.get("url") or "").strip():
+        return False
+    if mcp_oauth.oauth_config(template) is not None:
+        return False
+    return True
+
+
+async def auto_discover_after_register(user_id: int, template_id: str,
+                                       instance_key: str | None) -> None:
+    """The background best-effort capture behind POST /config/register (F18).
+
+    Runs POST-commit (the register response is already out), so it opens its
+    OWN session (the request's is closed by then). A capture failure is logged
+    and marked on the row (capture_tools_for_config sets discovery_failed);
+    it must never surface as a register error - the connect already succeeded.
+    """
+    db = SessionLocal()
+    try:
+        user = db.query(User).filter(User.id == user_id).first()
+        template = db.query(MCPTemplate).filter(MCPTemplate.id == template_id).first()
+        if not user or not template:
+            return
+        cfg_row = _instance_row_for_write(db, user, template_id, instance_key)
+        if not cfg_row or not cfg_row.is_active:
+            return
+        try:
+            await capture_tools_for_config(db, user, template, cfg_row)
+        except Exception as exc:
+            logger.info(
+                f"mcp: auto-discovery after register failed for '{template_id}' "
+                f"(user id={user_id}, instance={instance_key or 'primary'}): {exc.__class__.__name__}"
+            )
+    except Exception:
+        logger.exception("mcp: auto-discovery background task crashed")
+    finally:
+        db.close()
+
+
 @router.post("/config/register")
 def register_mcp_config(
     body: ConfigRegisterIn,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -741,6 +905,20 @@ def register_mcp_config(
             old_creds = decrypt_credentials(existing.credentials_json)
         except Exception:
             old_creds = {}
+
+    # Edit-save merge semantics (F2): start from the STORED credentials and
+    # overwrite with every NON-BLANK received value - a blank or absent key
+    # keeps the stored value, for ANY key (not just password fields or the
+    # oauth client_id field), so oauth token blobs and out-of-schema keys
+    # survive an edit save. The wizard cannot prefill secrets and its edit
+    # mode no longer marks fields required, so a blank field means "keep".
+    if old_creds:
+        merged: dict[str, str] = dict(old_creds)
+        for key, value in creds.items():
+            if str(value if value is not None else "").strip() == "":
+                continue  # blank received value: the stored one wins
+            merged[key] = value
+        creds = merged
 
     if body.template_id == "bookstack":
         # Fail-fast at connect time: the BookStack MCP server uses
@@ -802,24 +980,6 @@ def register_mcp_config(
         raw_token = str(creds.get("REMARKABLE_TOKEN") or "").strip()
         if raw_token and "devicetoken" not in raw_token and not raw_token.startswith("eyJ"):
             creds["REMARKABLE_TOKEN"] = _remarkable_register_code(raw_token)
-    else:
-        # Edit semantics: an empty field means "keep the stored value" for
-        # password fields (the UI cannot prefill them — secrets are never
-        # read back) and the OAuth client_id field (per-tenant apps: it is
-        # prefilled for display, blank keeps it).
-        props = (template.config_schema or {}).get("properties") or {}
-        oauth_cfg = (template.runtime_config or {}).get("oauth") or {}
-        client_id_field = str(oauth_cfg.get("client_id_field") or "")
-        for key in list(creds):
-            if (
-                str(creds.get(key) or "").strip() == ""
-                and key in old_creds
-                and (
-                    (props.get(key) or {}).get("type") == "password"
-                    or key == client_id_field
-                )
-            ):
-                creds[key] = old_creds[key]
 
     try:
         encrypted_blob = encrypt_credentials(creds)
@@ -846,15 +1006,47 @@ def register_mcp_config(
             is_active=True,
         )
         db.add(cfg)
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            # F9: the partial unique indexes (one primary + one row per
+            # (owner, template, instance)) rejected a duplicate insert - two
+            # concurrent saves of the same instance raced past the upsert
+            # lookup. Surface the conflict at the route instead of letting an
+            # arbitrary .first() pick a row later.
+            db.rollback()
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"A {body.template_id} connection for this instance already exists "
+                    "(concurrent save?). Refresh the connection list and try again."
+                ),
+            ) from None
         db.refresh(cfg)
+
+    # F15: re-registering the SAME credentials revives a retired bridge key -
+    # the delete route marked it dead, and a fresh sidecar may spawn again.
+    # (The key is a pure hash of user + template + credentials, so the same
+    # creds recompute to the same key.) Best-effort: a failure here must never
+    # fail the register.
+    try:
+        mcp_bridge.clear_dead(mcp_bridge.key_for(current_user.id, body.template_id, creds))
+    except Exception:
+        pass
 
     # Never log credential values. Log only which template was connected.
     logger.info(
         f"User {current_user.username} registered {body.template_id} config id={cfg.id}"
         + (f" instance={cfg.instance_key}" if cfg.instance_key else "")
     )
-    out = _config_to_out(cfg)
+    # F18: best-effort per-connection auto-discovery, post-commit. The connect
+    # already succeeded - the capture runs as a background task and a failure
+    # is logged + marked on the row (discovery_failed), never surfaced here.
+    if _auto_discover_eligible(template):
+        background_tasks.add_task(
+            auto_discover_after_register, current_user.id, template.id, cfg.instance_key
+        )
+    out = _config_to_out(cfg, template)
     # Return the unified proxy URL alongside the config so the UI can surface it
     # (instance-scoped: the keyed shape carries the /inst/{key} segment).
     return {**out.model_dump(), "proxy_url": proxy_path_for(body.template_id, cfg.instance_key or None)}
@@ -877,7 +1069,8 @@ def list_my_configs(
         .order_by(UserMCPConfig.template_name.asc(), UserMCPConfig.created_at.asc())
         .all()
     )
-    return [_config_to_out(c) for c in configs]
+    templates = {t.id: t for t in db.query(MCPTemplate).all()}
+    return [_config_to_out(c, templates.get(c.template_name)) for c in configs]
 
 
 @router.get("/config/{template_id}/credentials/prefill")
@@ -930,6 +1123,35 @@ def delete_mcp_config(
     cfg = _instance_row(db, current_user, template_id, _query_instance(instance))
     if not cfg:
         raise HTTPException(status_code=404, detail="Not found")
+    # F15: retire this instance's bridge key BEFORE the delete commit, so the
+    # spawn-after-kill window has no hole: a concurrent call can neither reuse
+    # the live sidecar nor spawn a fresh one from the deleted credentials
+    # (acquire_instance refuses dead keys). The key is a pure hash of
+    # user + template + credentials. It is retired ONLY when no other ACTIVE
+    # row still uses it - instances that share credentials share one sidecar,
+    # and a survivor must keep working. Undecryptable creds cannot have keyed
+    # a sidecar in the first place, so the failure path is a no-op.
+    try:
+        candidate_key = mcp_bridge.key_for(
+            current_user.id, template_id, decrypt_credentials(cfg.credentials_json))
+        survivor_keys: set[str] = set()
+        for other in (
+            db.query(UserMCPConfig)
+            .filter(UserMCPConfig.owner_id == current_user.id,
+                    UserMCPConfig.template_name == template_id,
+                    UserMCPConfig.is_active == True,  # noqa: E712
+                    UserMCPConfig.id != cfg.id)
+            .all()
+        ):
+            try:
+                survivor_keys.add(mcp_bridge.key_for(
+                    current_user.id, template_id, decrypt_credentials(other.credentials_json)))
+            except Exception:
+                pass
+        if candidate_key not in survivor_keys:
+            mcp_bridge.mark_dead(candidate_key)
+    except Exception:
+        pass
     db.delete(cfg)
     db.commit()
     others = (
@@ -1183,7 +1405,7 @@ async def test_mcp_connection(
     clears it), because that column is what the dashboard renders as the
     per-instance "Error" state.
     """
-    template, creds, current_user = context
+    template, creds, current_user, _cfg_row = context
     result = await _connection_test(template, creds, current_user, db)
     await asyncio.to_thread(_record_test_outcome, db, current_user, template.id, instance, result)
     return result
@@ -1321,14 +1543,34 @@ def _tools_diff(previous: list[dict] | None, current: list[dict]) -> dict[str, l
     }
 
 
+def _mark_capture_failed(db: Session, cfg_row: UserMCPConfig) -> None:
+    """Record a failed capture on the row (the card's "failed" badge, F18).
+
+    Sync + best-effort: failing to RECORD the failure must never mask the
+    capture error itself. Called via asyncio.to_thread from the async capture.
+    """
+    try:
+        cfg_row.discovery_failed = True
+        db.commit()
+    except Exception:
+        db.rollback()
+
+
 async def capture_tools_for_config(db: Session, user: User, template: MCPTemplate,
-                                   cfg_row: UserMCPConfig) -> dict[str, Any]:
+                                   cfg_row: UserMCPConfig, per_row: bool = True) -> dict[str, Any]:
     """ONE tools/list capture shared by BOTH discovery entry points.
 
     Spawns an EPHEMERAL sidecar with the CALLING user's own stored credentials
     (the same trust model as the proxy: creds are decrypted in memory, reach
     only the sidecar's env, and are never logged or returned), runs tools/list,
-    stores the schemas on the template row and tears the sidecar down.
+    and tears the sidecar down.
+
+    Storage (F6): ``per_row=True`` (the user-facing route + the register auto-
+    capture) writes the CALLER'S OWN row (``discovered_tools_json``) and diffs
+    against that row's previous per-connection capture; ``per_row=False`` (the
+    superuser route) writes the template row (``discovered_tools`` - the
+    official capture). A failure marks the row's ``discovery_failed`` (the
+    card's "failed" badge) before re-raising.
 
     Returns {tool_count, added, removed, changed} counts against the previous
     capture plus the tool names, and clears the instance's recorded error.
@@ -1341,6 +1583,7 @@ async def capture_tools_for_config(db: Session, user: User, template: MCPTemplat
             "could not be decrypted (InvalidToken) - the server encryption key "
             "(MCP_ENCRYPTION_KEY/SECRET_KEY) likely changed since they were saved."
         )
+        await asyncio.to_thread(_mark_capture_failed, db, cfg_row)
         raise HTTPException(
             status_code=409,
             detail=(
@@ -1354,6 +1597,7 @@ async def capture_tools_for_config(db: Session, user: User, template: MCPTemplat
             f"mcp: {user.username} discovery aborted - stored {template.id} credentials "
             f"unreadable ({exc.__class__.__name__}). Re-connect first."
         )
+        await asyncio.to_thread(_mark_capture_failed, db, cfg_row)
         raise HTTPException(
             status_code=409,
             detail=(
@@ -1362,16 +1606,32 @@ async def capture_tools_for_config(db: Session, user: User, template: MCPTemplat
             ),
         ) from exc
 
-    previous = template.discovered_tools
-    tools = await mcp_bridge.discover_tools_for_template(db, user, template, credentials)
+    previous = (
+        _parse_row_capture(cfg_row.discovered_tools_json) if per_row else template.discovered_tools
+    )
+    try:
+        tools = await mcp_bridge.discover_tools_for_template(db, user, template, credentials)
+    except Exception:
+        if per_row:
+            await asyncio.to_thread(_mark_capture_failed, db, cfg_row)
+        raise
     diff = _tools_diff(previous, tools)
-    template.discovered_tools = tools
-    template.tools_discovered_at = datetime.now(UTC)
+    if per_row:
+        cfg_row.discovered_tools_json = tools
+        cfg_row.tools_captured_at = datetime.now(UTC)
+        cfg_row.discovery_failed = False
+    else:
+        template.discovered_tools = tools
+        template.tools_discovered_at = datetime.now(UTC)
     cfg_row.last_error = None
-    db.commit()
+    # F8: the commit is sync DB work - off the event loop (the
+    # _record_test_outcome pattern). The routes stay async def (they await the
+    # sidecar capture); only the commit is offloaded.
+    await asyncio.to_thread(db.commit)
     logger.info(
         f"User {user.username} discovered {len(tools)} tools for '{template.id}'"
         + (f" instance={cfg_row.instance_key}" if cfg_row.instance_key else "")
+        + ("" if per_row else " (official/template capture)")
         + f" (+{len(diff['added'])}/-{len(diff['removed'])}/~{len(diff['changed'])})"
     )
     return {
@@ -1388,7 +1648,7 @@ async def capture_tools_for_config(db: Session, user: User, template: MCPTemplat
 @router.post("/config/{template_id}/discover")
 async def discover_mcp_config_tools(
     template_id: str,
-    instance: str | None = Query(None, description="Instance key (absent = the primary instance)."),
+    context: tuple[MCPTemplate, UserMCPConfig] = Depends(get_discover_context),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -1396,26 +1656,25 @@ async def discover_mcp_config_tools(
 
     The user-facing twin of the superuser discovery route: same ephemeral
     sidecar capture (shared helper `capture_tools_for_config`), scoped to one
-    instance of the template. It needs an ACTIVE config for that instance (the
-    credentials ARE the authorization: we can only call what you connected).
+    instance of the template. The capture is stored on the CALLER'S OWN row
+    (per-connection capture, F6) - the template's official capture is only
+    written by the superuser route. It needs an ACTIVE config for that instance
+    (the credentials ARE the authorization: we can only call what you connected).
 
-    Returns the {tool_count, added, removed, changed} diff against the previous
-    capture so the card can report what moved.
+    Returns the {tool_count, added, removed, changed} diff against the row's
+    previous per-connection capture so the card can report what moved.
     """
-    template = db.query(MCPTemplate).filter(MCPTemplate.id == template_id).first()
-    if not template or not template.approved_by_admin or not template.enabled_global:
-        raise HTTPException(status_code=404, detail=f"Template '{template_id}' is not available.")
-    if template.runtime != "mcp-server":
+    template, cfg_row = context
+    # F5: discovery spawns a sidecar and calls the upstream - charge it against
+    # the SAME per-user budget as the proxy and connection-test routes.
+    try:
+        rate_limit.mcp_tool_call_limiter.hit(current_user.id)
+    except rate_limit.McpRateLimited:
         raise HTTPException(
-            status_code=400,
-            detail="This integration has no upstream tool list to capture (hosted or legacy runtime).",
-        )
-    cfg_row = _instance_row(db, current_user, template_id, _query_instance(instance))
-    if not cfg_row or not cfg_row.is_active:
-        raise HTTPException(
-            status_code=404,
-            detail=f"No active {template_id} connection to discover tools with.",
-        )
+            status_code=429,
+            detail="MCP request budget exceeded. Try again in a minute.",
+            headers={"Retry-After": "60"},
+        ) from None
     return await capture_tools_for_config(db, current_user, template, cfg_row)
 
 
@@ -1631,7 +1890,7 @@ async def mcp_proxy(
                    (per user+credentials) and forward a standard tools/call.
       native     - hardcoded in-backend tool map (reference implementation).
     """
-    template, creds, current_user = context
+    template, creds, current_user, cfg_row = context
 
     # Collect params from either the JSON body or the query string.
     params: dict[str, Any] = {}
@@ -1645,8 +1904,8 @@ async def mcp_proxy(
         params.update(dict(request.query_params))
 
     if template.runtime == "mcp-server":
-        return await _proxy_mcp_server(db, template, current_user, creds, tool_name, params)
-    return await _proxy_native(db, template, current_user, creds, tool_name, params)
+        return await _proxy_mcp_server(db, template, current_user, creds, tool_name, params, cfg_row)
+    return await _proxy_native(db, template, current_user, creds, tool_name, params, cfg_row)
 
 
 @router.api_route(
@@ -1659,7 +1918,7 @@ async def mcp_proxy_instance(
     tool_name: str,
     request: Request,
     # Sync dependency (threadpool): auth + template + THIS instance's creds.
-    context: tuple[MCPTemplate, dict[str, str], User] = Depends(get_instance_proxy_context),
+    context: tuple[MCPTemplate, dict[str, str], User, UserMCPConfig | None] = Depends(get_instance_proxy_context),
     db: Session = Depends(get_db),
 ):
     """Proxy shape for a NON-PRIMARY instance of a template.
@@ -1675,25 +1934,35 @@ async def mcp_proxy_instance(
     return await mcp_proxy(template_id, tool_name, request, context, db)
 
 
-def _mark_used(db: Session, user: User, template_id: str) -> None:
-    cfg = (
-        db.query(UserMCPConfig)
-        .filter(UserMCPConfig.owner_id == user.id, UserMCPConfig.template_name == template_id)
-        .first()
-    )
-    if cfg:
-        cfg.last_used_at = datetime.now(UTC)
-        db.commit()
+def _mark_used(db: Session, cfg: UserMCPConfig | None) -> None:
+    """Bump last_used_at on the config row that SERVED the call (F7).
+
+    Takes the RESOLVED row (the dependency's instance resolution) - a
+    keyed-instance call bumps THAT instance's row only, never an arbitrary
+    .first() over all of the user's rows for the template. Sync on purpose:
+    called via asyncio.to_thread.
+    """
+    if cfg is None:
+        return
+    cfg.last_used_at = datetime.now(UTC)
+    db.commit()
 
 
 async def _proxy_mcp_server(db: Session, template: MCPTemplate, user: User,
                             creds: dict[str, str], tool_name: str,
-                            params: dict[str, Any]) -> dict[str, Any]:
+                            params: dict[str, Any],
+                            cfg_row: UserMCPConfig | None = None) -> dict[str, Any]:
     """Generic proxy: forward the call to the upstream MCP server sidecar."""
-    known = {t.get("name") for t in (template.discovered_tools or []) if isinstance(t, dict)}
+    # F6: the caller's OWN per-connection capture is the effective tool schema
+    # when present; the template's official (admin-discovered) capture is the
+    # fallback. One user's narrower capture never 404s another user's tools -
+    # and never 404s THIS user's tools that the template row still lists...
+    # (the row's capture IS this row's contract with the upstream).
+    known = {str(t["name"]) for t in _effective_tools(
+        cfg_row.discovered_tools_json if cfg_row is not None else None, template)}
     if known and tool_name not in known:
         raise HTTPException(status_code=404, detail=f"Unknown tool '{tool_name}'.",
-                            headers={"X-Allowed-Tools": ", ".join(sorted(n for n in known if n))})
+                            headers={"X-Allowed-Tools": ", ".join(sorted(known))})
 
     fresh = await mcp_oauth.ensure_fresh_token(user, template, creds)
     if fresh is not None:
@@ -1703,7 +1972,8 @@ async def _proxy_mcp_server(db: Session, template: MCPTemplate, user: User,
     except mcp_bridge.BridgeError as exc:
         raise HTTPException(status_code=502, detail=f"Sidecar call failed: {exc}") from exc
 
-    await asyncio.to_thread(_mark_used, db, user, template.id)  # sync DB commit off the loop
+    # F7: bump the row that SERVED the call (the resolved instance row).
+    await asyncio.to_thread(_mark_used, db, cfg_row)  # sync DB commit off the loop
     return {"status_code": 200 if not is_error else 502,
             "tool": tool_name,
             "data": data,
@@ -1711,7 +1981,8 @@ async def _proxy_mcp_server(db: Session, template: MCPTemplate, user: User,
 
 
 async def _proxy_native(db: Session, template: MCPTemplate, user: User, creds: dict[str, str],
-                        tool_name: str, params: dict[str, Any]) -> dict[str, Any]:
+                        tool_name: str, params: dict[str, Any],
+                        cfg_row: UserMCPConfig | None = None) -> dict[str, Any]:
     """Native (hardcoded) proxy path - reference implementation (HappyFox)."""
     entry = TEMPLATE_REGISTRY.get(template.id)
     if not entry:
@@ -1756,7 +2027,8 @@ async def _proxy_native(db: Session, template: MCPTemplate, user: User, creds: d
         logger.warning(f"HappyFox proxy {tool_name} network error: {exc.__class__.__name__}")
         raise HTTPException(status_code=502, detail="Upstream HappyFox request failed.") from exc
 
-    await asyncio.to_thread(_mark_used, db, user, template.id)  # sync DB commit off the loop
+    # F7: bump the row that SERVED the call (the resolved instance row).
+    await asyncio.to_thread(_mark_used, db, cfg_row)  # sync DB commit off the loop
 
     try:
         payload = r.json()
@@ -1782,14 +2054,21 @@ async def _proxy_native(db: Session, template: MCPTemplate, user: User, creds: d
 # and the base URL.
 
 
-def _build_tool_operation(tool_name: str, method: str, path_tpl: str, tag: str, display_name: str) -> dict[str, Any]:
-    """Build a single OpenAPI operation object for one native (hardcoded) tool."""
+def _build_tool_operation(tool_name: str, method: str, path_tpl: str, tag: str, display_name: str,
+                          op_name: str | None = None) -> dict[str, Any]:
+    """Build a single OpenAPI operation object for one native (hardcoded) tool.
+
+    ``op_name`` overrides the operation/tool id (additional instances publish
+    the {template}__{key}__{tool} name - F11); the summaries keep referring to
+    the raw upstream tool name.
+    """
     params_meta = TOOL_PARAMS.get(tool_name, {})
     path_params = {m for m in re.findall(r"\{(\w+)\}", path_tpl)}
     required = [p for p in path_params] + [
         p for p, spec in params_meta.items() if spec.get("required")
     ]
     verb = method.lower()
+    tool_id = op_name or tool_name
 
     if method == "GET":
         parameters = []
@@ -1802,7 +2081,7 @@ def _build_tool_operation(tool_name: str, method: str, path_tpl: str, tag: str, 
                 "description": spec.get("description", ""),
             })
         op = {
-            "operationId": tool_name,
+            "operationId": tool_id,
             "summary": TOOL_SUMMARIES.get(tool_name, tool_name),
             "description": f"{display_name} tool '{tool_name}' proxied by Eepy (upstream {method} {path_tpl}).",
             "tags": [tag],
@@ -1819,7 +2098,7 @@ def _build_tool_operation(tool_name: str, method: str, path_tpl: str, tag: str, 
             if p not in body_props:
                 body_props[p] = {"type": "string", "description": f"{p} (path parameter)."}
         op = {
-            "operationId": tool_name,
+            "operationId": tool_id,
             "summary": TOOL_SUMMARIES.get(tool_name, tool_name),
             "description": f"{display_name} tool '{tool_name}' proxied by Eepy (upstream {method} {path_tpl}).",
             "tags": [tag],
@@ -1882,6 +2161,26 @@ def _build_discovered_operation(tool: dict[str, Any], tag: str, display_name: st
             "responses": {"200": {"description": "Success (tool text result)"}},
         }
     }
+
+
+def _spec_tools_for(t: MCPTemplate, capture: list[dict[str, Any]] | None) -> tuple[list[dict[str, Any]], bool]:
+    """(tools, has_real_schemas) for ONE instance slot of a template (F6).
+
+    The slot's own per-connection capture wins when present; the template's
+    official (admin-discovered) capture is next; else best-effort NAMES only
+    (untyped - the pre-discovery shape).
+    """
+    if capture:
+        return capture, True
+    template_tools = [x for x in (t.discovered_tools or []) if isinstance(x, dict) and x.get("name")]
+    if template_tools:
+        return template_tools, True
+    rctx = t.runtime_config or {}
+    known_names = [str(n) for n in (rctx.get("tool_names") or [])]
+    if not known_names:
+        entry = TEMPLATE_REGISTRY.get(t.id)
+        known_names = list(entry["tool_map"].keys()) if entry else ["(run discovery)"]
+    return [{"name": n} for n in known_names], False
 
 
 def _build_minimal_operation(tag: str, tool_name: str, display_name: str) -> dict[str, Any]:
@@ -1973,16 +2272,26 @@ def unified_openapi_spec(request: Request, db: Session = Depends(get_db)):
     # WebUI composes spec paths onto the pasted base URL (query params in spec
     # paths would be dropped).
     inst_map: dict[str, list[str]] = {}
+    # F6: the caller's OWN per-connection captures ((template, instance) ->
+    # tools). A row's capture is the effective schema for its spec entries
+    # when present; the template's official capture (and the tool_names
+    # fallback) otherwise. One query over the caller's active rows.
+    cap_map: dict[tuple[str, str], list[dict[str, Any]]] = {}
     if caller is not None:
         for row in (
-            db.query(UserMCPConfig.template_name, UserMCPConfig.instance_key)
+            db.query(UserMCPConfig.template_name, UserMCPConfig.instance_key,
+                     UserMCPConfig.discovered_tools_json)
             .filter(UserMCPConfig.owner_id == caller.id,
                     UserMCPConfig.is_active == True,  # noqa: E712
-                    UserMCPConfig.instance_key.isnot(None))
+                    )
             .all()
         ):
-            if row[1]:
-                inst_map.setdefault(row[0], []).append(row[1])
+            key = (row[1] or "").strip().lower()
+            if key:
+                inst_map.setdefault(row[0], []).append(key)
+            capture = _parse_row_capture(row[2])
+            if capture:
+                cap_map[(row[0], key)] = capture
 
     rows = (
         db.query(MCPTemplate)
@@ -1993,30 +2302,22 @@ def unified_openapi_spec(request: Request, db: Session = Depends(get_db)):
     for t in rows:
         tags.append({"name": t.id, "description": t.name})
         if t.runtime == "mcp-server":
-            tools = [x for x in (t.discovered_tools or []) if isinstance(x, dict) and x.get("name")]
-            discovered = bool(tools)
-            if not tools:
-                # Not discovered yet: list the known tool names (from
-                # runtime_config.tool_names, or the native registry as a last
-                # resort) so the integration still appears in Open WebUI before
-                # an admin runs discovery.
-                rctx = t.runtime_config or {}
-                known_names = [str(n) for n in (rctx.get("tool_names") or [])]
-                if not known_names:
-                    entry = TEMPLATE_REGISTRY.get(t.id)
-                    known_names = list(entry["tool_map"].keys()) if entry else ["(run discovery)"]
-                tools = [{"name": n} for n in known_names]
+            # Primary slot: the caller's own capture when present (F6), else
+            # the template's official capture, else best-effort names.
+            tools, discovered = _spec_tools_for(t, cap_map.get((t.id, "")))
             for tool in tools:
                 if discovered:
                     paths[f"/proxy/{t.id}/{tool['name']}"] = _build_discovered_operation(tool, t.id, t.name)
                 else:
                     paths[f"/proxy/{t.id}/{tool['name']}"] = _build_minimal_operation(t.id, tool["name"], t.name)
-            # Additional instances of this template (the caller's OWN only).
+            # Additional instances of this template (the caller's OWN only),
+            # each published from its OWN capture when it has one (F6).
             for key in inst_map.get(t.id, []):
-                for tool in tools:
+                key_tools, key_discovered = _spec_tools_for(t, cap_map.get((t.id, key)))
+                for tool in key_tools:
                     op_name = f"{t.id}__{key}__{tool['name']}"
                     op_path = f"/proxy/{t.id}/inst/{key}/{tool['name']}"
-                    if discovered:
+                    if key_discovered:
                         paths[op_path] = _build_discovered_operation(tool, t.id, t.name, op_name=op_name)
                     else:
                         paths[op_path] = _build_minimal_operation(t.id, op_name, t.name)
@@ -2027,6 +2328,13 @@ def unified_openapi_spec(request: Request, db: Session = Depends(get_db)):
             for tool_name, (method, path_tpl) in entry["tool_map"].items():
                 paths[f"/proxy/{t.id}/{tool_name}"] = _build_tool_operation(
                     tool_name, method, path_tpl, t.id, t.name)
+            # F11: additional instances ride the same path segment + tool-name
+            # convention here too (the native branch used to ignore inst_map).
+            for key in inst_map.get(t.id, []):
+                for tool_name, (method, path_tpl) in entry["tool_map"].items():
+                    paths[f"/proxy/{t.id}/inst/{key}/{tool_name}"] = _build_tool_operation(
+                        tool_name, method, path_tpl, t.id, t.name,
+                        op_name=f"{t.id}__{key}__{tool_name}")
 
     spec = {
         "openapi": "3.0.3",
@@ -2057,7 +2365,10 @@ def unified_openapi_spec(request: Request, db: Session = Depends(get_db)):
         "security": [{"bearerAuth": {}}],
     }
 
-    return JSONResponse(content=spec, media_type="application/json")
+    # F10: the body is PER-CALLER (the caller's instance paths) on a PUBLIC
+    # route - it must never be cached or shared between callers.
+    return JSONResponse(content=spec, media_type="application/json",
+                        headers={"Cache-Control": "no-store"})
 
 
 @router.api_route(
@@ -2069,7 +2380,7 @@ async def mcp_proxy_alias(
     template_id: str,
     tool_name: str,
     request: Request,
-    context: tuple[MCPTemplate, dict[str, str], User] = Depends(get_proxy_context),
+    context: tuple[MCPTemplate, dict[str, str], User, UserMCPConfig | None] = Depends(get_proxy_context),
     db: Session = Depends(get_db),
 ):
     """Backwards-compatible proxy shape without the `proxy` segment.

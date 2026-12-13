@@ -34,6 +34,7 @@ import {
   Loader2,
   Pencil,
   PlugZap,
+  Plus,
   Radar,
   Trash2,
 } from 'lucide-react';
@@ -48,9 +49,32 @@ export interface MyConfig {
   /** null = the PRIMARY instance of the template. */
   instance_key: string | null;
   last_error: string | null;
+  /** Per-connection tool-capture badge (F18): captured / stale / failed / null. */
+  discovery_state?: string | null;
   is_active: boolean;
   last_used_at: string | null;
 }
+
+// The capture-badge presentation (F18): captured (sage) / stale (amber) /
+// failed (ember). Null = nothing captured or attempted yet - the chip is
+// hidden.
+const DISCOVERY_STYLE: Record<string, { chip: string; label: string; title: string }> = {
+  captured: {
+    chip: 'chip-sage',
+    label: 'tools captured',
+    title: 'This connection\u2019s tool schemas were captured from its upstream server.',
+  },
+  stale: {
+    chip: 'chip-amber',
+    label: 'capture stale',
+    title: 'The official tool capture moved after this one was taken — run Discover Tools to refresh it.',
+  },
+  failed: {
+    chip: 'chip-ember',
+    label: 'capture failed',
+    title: 'The last tool-capture attempt for this connection failed. Run Discover Tools to retry.',
+  },
+};
 
 interface UsageStats {
   calls: number | null;
@@ -149,6 +173,9 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [editTarget, setEditTarget] = useState<MyConfig | null>(null);
   const [editPrefill, setEditPrefill] = useState<Record<string, string>>({});
+  // F1: the section whose "New instance" button opened the create wizard. A
+  // single-row section gets the button too - that is how a second row is born.
+  const [createTarget, setCreateTarget] = useState<Group | null>(null);
 
   const loadStatuses = useCallback(async () => {
     try {
@@ -410,6 +437,15 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
     const toolCount = template?.tool_count ?? 0;
     const stats = usage[cfg.id];
     const open = !!statsOpen[cfg.id];
+    // F12: the edit pencil is disabled (with an explanatory title) when the
+    // template is no longer in templates/list (un-approved/disabled) - the
+    // wizard would render against a stale schema, so no dead modal.
+    const templateAvailable = !!template;
+    // F13: tool discovery is a sidecar-capture action - hidden for hosted
+    // remote MCPs (runtime_config.url), the native runtime and templates that
+    // are no longer approved (the route 400s/404s for them).
+    const canDiscover = !!template && template.runtime === 'mcp-server' && !template.hosted;
+    const discovery = cfg.discovery_state ? DISCOVERY_STYLE[cfg.discovery_state] : undefined;
 
     return (
       <div key={cfg.id} className="card p-4 sm:p-5">
@@ -437,6 +473,11 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
                 </span>
                 <span className="chip chip-lilac">{toolCount} tools</span>
                 {template?.hosted && <span className="chip">{'hosted \u00b7 no sidecar'}</span>}
+                {discovery && (
+                  <span className={`chip ${discovery.chip}`} title={discovery.title}>
+                    {discovery.label}
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -448,20 +489,31 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
             >
               <FlaskConical size={14} /> {testingId === cfg.id ? 'Testing...' : 'Run Live Test'}
             </button>
+            {canDiscover && (
+              <button
+                onClick={() => runDiscover(cfg)}
+                disabled={discoveringId === cfg.id}
+                title="Re-capture the tool schemas from the upstream server"
+                className="btn btn-ghost px-3 py-2 text-xs flex items-center gap-1.5"
+              >
+                {discoveringId === cfg.id ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <Radar size={14} />
+                )}
+                {discoveringId === cfg.id ? 'Discovering...' : 'Discover Tools'}
+              </button>
+            )}
             <button
-              onClick={() => runDiscover(cfg)}
-              disabled={discoveringId === cfg.id}
-              title="Re-capture the tool schemas from the upstream server"
-              className="btn btn-ghost px-3 py-2 text-xs flex items-center gap-1.5"
+              onClick={() => openEdit(cfg)}
+              disabled={!templateAvailable}
+              title={
+                templateAvailable
+                  ? 'Edit MCP Server'
+                  : 'This integration is no longer available (un-approved or disabled) — editing is disabled.'
+              }
+              className={`btn-icon ${templateAvailable ? '' : 'opacity-40 cursor-not-allowed'}`}
             >
-              {discoveringId === cfg.id ? (
-                <Loader2 size={14} className="animate-spin" />
-              ) : (
-                <Radar size={14} />
-              )}
-              {discoveringId === cfg.id ? 'Discovering...' : 'Discover Tools'}
-            </button>
-            <button onClick={() => openEdit(cfg)} className="btn-icon" title="Edit MCP Server">
               <Pencil size={15} />
             </button>
             <button onClick={() => disconnect(cfg)} className="btn-icon" title="Disconnect">
@@ -539,12 +591,26 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
       {groups.map((group) => {
         const icon = templateIcon(group.templateId);
         const multi = group.rows.length > 1;
+        // F1: the create affordance. EVERY section gets the "New instance"
+        // button - single-row sections included, that is how a second row is
+        // born. It is hidden when the template is no longer approved (the
+        // register route would 404).
+        const canCreate = !!group.template;
+        const newInstanceButton = canCreate ? (
+          <button
+            onClick={() => setCreateTarget(group)}
+            title={`Connect another instance of ${group.template?.name || group.templateId}`}
+            className="btn btn-ghost px-3 py-1.5 text-[11px] flex items-center gap-1.5 shrink-0"
+          >
+            <Plus size={13} /> New instance
+          </button>
+        ) : null;
         return (
           <section
             key={group.templateId}
             className="panel pixel-caps p-4 sm:p-6 [--cap:theme('colors.eepy.sage')]"
           >
-            {multi && (
+            {multi ? (
               <div className="flex items-center gap-3 flex-wrap mb-4">
                 <span className="well w-11 h-11 shrink-0 flex items-center justify-center">
                   {icon ? (
@@ -557,7 +623,13 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
                   {group.template?.name || group.templateId}
                 </span>
                 <span className="chip">{group.rows.length} instances</span>
+                <span className="flex-1" />
+                {newInstanceButton}
               </div>
+            ) : (
+              newInstanceButton && (
+                <div className="flex justify-end mb-3">{newInstanceButton}</div>
+              )
             )}
             <div className="space-y-4">{group.rows.map((cfg) => renderCard(group, cfg))}</div>
           </section>
@@ -583,6 +655,21 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
             setEditTarget(null);
             setEditPrefill({});
           }}
+        />
+      )}
+
+      {createTarget && createTarget.template && (
+        <MCPConnectionWizard
+          templateId={createTarget.template.id}
+          templateName={createTarget.template.name}
+          schema={createTarget.template.config_schema}
+          authMode={createTarget.template.auth_mode}
+          createMode
+          onSuccess={() => {
+            setCreateTarget(null);
+            onChanged();
+          }}
+          onClose={() => setCreateTarget(null)}
         />
       )}
     </div>

@@ -37,18 +37,33 @@ interface Props {
   instanceKey?: string | null;
   /** Multi-instance edit: the instance's current label (prefills the field). */
   instanceLabel?: string;
+  /** Instance-CREATE mode (the section's "New instance" button): the wizard
+   *  collects a NEW instance key (editable - the same alphabet the server
+   *  enforces), a label and the schema fields, and registers that new
+   *  instance. Separate from instanceMode: EDIT keeps the key read-only. */
+  createMode?: boolean;
   onSuccess: (result: { configId: number; proxyUrl: string }) => void;
   onClose: () => void;
 }
 
-export default function MCPConnectionWizard({ templateId, templateName, schema, authMode, isEdit, initialValues, instanceKey, instanceLabel, onSuccess, onClose }: Props) {
+// The instance-key alphabet the server enforces at register (422 on anything
+// else): lowercase letters, numbers and hyphens, max 32. The client validates
+// the same rule so the user sees the problem before the round trip.
+const INSTANCE_KEY_RE = /^[a-z0-9-]{1,32}$/;
+
+export default function MCPConnectionWizard({ templateId, templateName, schema, authMode, isEdit, initialValues, instanceKey, instanceLabel, createMode, onSuccess, onClose }: Props) {
   const [formData, setFormData] = useState<Record<string, string>>(initialValues || {});
   const [label, setLabel] = useState(instanceLabel || '');
   // Instance mode = a specific instance is targeted (edit from a card). The
   // library's Connect flow leaves it undefined and behaves exactly as before.
   const instanceMode = instanceKey !== undefined;
-  const proxyUrlFor = () =>
-    instanceKey ? `/api/mcp/proxy/${templateId}/inst/${instanceKey}` : `/api/mcp/proxy/${templateId}`;
+  // Create mode = a NEW keyed instance is being born (the "New instance"
+  // button): the key is editable here (it cannot be changed after connecting).
+  const [newInstanceKey, setNewInstanceKey] = useState('');
+  const proxyUrlFor = () => {
+    const key = createMode ? newInstanceKey.trim().toLowerCase() : instanceKey;
+    return key ? `/api/mcp/proxy/${templateId}/inst/${key}` : `/api/mcp/proxy/${templateId}`;
+  };
   const [showPasswords, setShowPasswords] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -61,11 +76,12 @@ export default function MCPConnectionWizard({ templateId, templateName, schema, 
   const isPassword = (key: string) => properties[key]?.type === 'password';
   const isBoolean = (key: string) => properties[key]?.type === 'boolean';
 
-  // The instance identity block (multi-instance edit only): the label is
-  // editable, the KEY is locked - it is part of the proxy URL and the MCP tool
-  // names an agent may already be using, so renaming it means reconnecting.
+  // The instance identity block. EDIT (instanceMode): the label is editable,
+  // the KEY is locked - it is part of the proxy URL and the MCP tool names an
+  // agent may already be using, so renaming it means reconnecting. CREATE
+  // (createMode): the key is EDITABLE - this is where a second row is born.
   const renderInstanceFields = () =>
-    !instanceMode ? null : (
+    !instanceMode && !createMode ? null : (
       <div className="space-y-4">
         <div>
           <label className="label-pixel">Instance label</label>
@@ -79,18 +95,42 @@ export default function MCPConnectionWizard({ templateId, templateName, schema, 
         </div>
         <div>
           <label className="label-pixel">Instance key</label>
-          <input type="text" className="input-pixel" value={instanceKey || 'primary'} readOnly />
-          <p className="text-xs text-ink-dim mt-1.5 font-body">
-            {instanceKey
-              ? 'The instance key cannot be changed after connecting (it is part of your proxy URL) — disconnect and connect again to change it.'
-              : 'This is the primary instance of the integration, so it keeps the plain /proxy/{template}/... URL.'}
-          </p>
+          {createMode ? (
+            <>
+              <input
+                type="text"
+                className="input-pixel"
+                value={newInstanceKey}
+                placeholder="e.g. homelab"
+                onChange={(e) => setNewInstanceKey(e.target.value)}
+                autoComplete="off"
+                spellCheck={false}
+              />
+              <p className="text-xs text-ink-dim mt-1.5 font-body">
+                1-32 characters: lowercase letters, numbers and hyphens. The key becomes part of
+                your proxy URL and MCP tool names and cannot be changed after connecting.
+              </p>
+            </>
+          ) : (
+            <>
+              <input type="text" className="input-pixel" value={instanceKey || 'primary'} readOnly />
+              <p className="text-xs text-ink-dim mt-1.5 font-body">
+                {instanceKey
+                  ? 'The instance key cannot be changed after connecting (it is part of your proxy URL) — disconnect and connect again to change it.'
+                  : 'This is the primary instance of the integration, so it keeps the plain /proxy/{template}/... URL.'}
+              </p>
+            </>
+          )}
         </div>
       </div>
     );
 
   // The schema-driven field list (shared by the plain form and the
   // OAuth-with-fields flow, e.g. a per-tenant client ID field).
+  // F2: the HTML `required` attribute is dropped in EDIT mode - a blank field
+  // means "keep the stored value" there (the server merges over the stored
+  // creds), and the client preflight already skips required in edit; keeping
+  // the attribute only produced a dead browser validation bubble.
   const renderFields = () => (
     <div className="space-y-4">
       {Object.entries(properties).map(([key, prop]) => (
@@ -114,7 +154,7 @@ export default function MCPConnectionWizard({ templateId, templateName, schema, 
             <KeyRound size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-dim" />
             <input
               type={isPassword(key) && !showPasswords[key] ? 'password' : 'text'}
-              required={required.has(key)}
+              required={!isEdit && required.has(key)}
               placeholder={prop.placeholder || key}
               value={formData[key] || ''}
               onChange={(e) => setField(key, e.target.value)}
@@ -211,6 +251,15 @@ export default function MCPConnectionWizard({ templateId, templateName, schema, 
       return;
     }
 
+    // Create mode: the NEW instance key is validated against the same alphabet
+    // the server enforces at register (422 on anything else), so the user sees
+    // the problem before the round trip.
+    if (createMode && !INSTANCE_KEY_RE.test(newInstanceKey.trim().toLowerCase())) {
+      setError('Instance key must be 1-32 characters using lowercase letters, numbers and hyphens only.');
+      setLoading(false);
+      return;
+    }
+
     try {
       const token = typeof window !== 'undefined' ? localStorage.getItem('eepy_token') : null;
       const res = await fetch(`${getApiUrl()}/api/mcp/config/register`, {
@@ -222,10 +271,14 @@ export default function MCPConnectionWizard({ templateId, templateName, schema, 
         body: JSON.stringify({
           template_id: templateId,
           // Instance mode upserts THAT instance's row (blank label keeps the
-          // stored one); the plain connect flow labels the new primary row.
-          display_name: instanceMode ? label.trim() || undefined : `${templateName} connection`,
-          ...(instanceMode
-            ? { instance_key: instanceKey || '', name_display: label.trim() || undefined }
+          // stored one); create mode registers the NEW keyed instance; the
+          // plain connect flow labels the new primary row.
+          display_name: instanceMode || createMode ? label.trim() || undefined : `${templateName} connection`,
+          ...(instanceMode || createMode
+            ? {
+                instance_key: createMode ? newInstanceKey.trim().toLowerCase() : (instanceKey || ''),
+                name_display: label.trim() || undefined,
+              }
             : {}),
           credentials_json: formData,
         }),
@@ -257,7 +310,9 @@ export default function MCPConnectionWizard({ templateId, templateName, schema, 
           <div className="min-w-0">
             <h2 className="font-pixel font-bold text-base sm:text-lg flex items-center gap-2 text-ink">
               <ShieldCheck className="text-eepy-sage" size={18} shrink-0 />
-              <span className="truncate">{isEdit ? 'Edit' : 'Connect'}: {templateName}</span>
+              <span className="truncate">
+                {createMode ? 'New instance' : isEdit ? 'Edit' : 'Connect'}: {templateName}
+              </span>
             </h2>
             <p className="text-xs text-ink-dim mt-1.5 font-body">
               {isEdit
@@ -340,6 +395,10 @@ export default function MCPConnectionWizard({ templateId, templateName, schema, 
               </>
             ) : error ? (
               'Retry Connection'
+            ) : createMode ? (
+              <>
+                <CheckCircle2 size={16} /> Create Instance
+              </>
             ) : isEdit ? (
               <>
                 <CheckCircle2 size={16} /> Save Changes

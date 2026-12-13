@@ -10,7 +10,9 @@ export interface Template {
   repo_url?: string | null;
   auth_mode?: string | null; // "oauth" = per-user OAuth login wizard (hosted remote MCP)
   tool_count?: number; // tools captured by discovery (0 until then) - the card's "N tools" chip
-  hosted?: boolean; // hosted remote MCP: no sidecar of ours runs for it
+  runtime?: string; // "mcp-server" (sidecar/bridge) or "native" (legacy in-backend path)
+  hosted?: boolean; // hosted remote MCP (runtime_config.url): no sidecar of ours runs for it.
+  // NOTE: the native runtime is NOT "hosted" - it is the legacy in-backend path.
 }
 
 export function authHeaders(): Record<string, string> {

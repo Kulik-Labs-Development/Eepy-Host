@@ -117,11 +117,66 @@ def sync_database_schema():
             config_required = {
                 "instance_key": "VARCHAR(32)",
                 "last_error": "VARCHAR(1000)",
+                # F6: per-CONNECTION tool capture - the user-facing discover
+                # route and the register auto-capture write the ROW's capture
+                # here (the superuser route keeps the template row as the
+                # official capture). tools_captured_at + discovery_failed
+                # drive the card's captured/stale/failed badge (F18).
+                "discovered_tools_json": "JSON",
+                "tools_captured_at": "TIMESTAMP WITH TIME ZONE",
+                "discovery_failed": "BOOLEAN",
             }
             for col, col_type in config_required.items():
                 if config_cols and col not in config_cols:
                     logger.info(f"Adding missing column {col} to user_mcp_configs table...")
                     conn.execute(text(f"ALTER TABLE user_mcp_configs ADD COLUMN {col} {col_type}"))
+
+            # F9: partial unique indexes for the multi-instance upsert target:
+            # one PRIMARY (unkeyed: NULL or '') row per (owner, template) and
+            # one row per (owner, template, instance_key). Idempotent (the
+            # names match the model's indexes, so fresh installs - created by
+            # create_all - are no-ops here). If pre-existing duplicate rows
+            # block creation, report and skip until an operator deduplicates
+            # (same pattern as the username index above); the app-level upsert
+            # and the register route's IntegrityError -> 409 keep blocking NEW
+            # duplicates either way.
+            if config_cols:
+                primary_clashes = conn.execute(text(
+                    "SELECT owner_id, template_name FROM user_mcp_configs "
+                    "WHERE instance_key IS NULL OR instance_key = '' "
+                    "GROUP BY owner_id, template_name HAVING count(*) > 1"
+                )).fetchall()
+                if primary_clashes:
+                    logger.error(
+                        "user_mcp_configs primary-instance uniqueness NOT enforced: duplicate "
+                        f"unkeyed rows exist for {[(r[0], r[1]) for r in primary_clashes]}. "
+                        "Deduplicate (e.g. via SQL) and restart the backend - the unique index "
+                        "is created automatically on the next boot."
+                    )
+                else:
+                    conn.execute(text(
+                        "CREATE UNIQUE INDEX IF NOT EXISTS uq_user_mcp_configs_primary_instance "
+                        "ON user_mcp_configs (owner_id, template_name) "
+                        "WHERE instance_key IS NULL OR instance_key = ''"
+                    ))
+                keyed_clashes = conn.execute(text(
+                    "SELECT owner_id, template_name, instance_key FROM user_mcp_configs "
+                    "WHERE instance_key IS NOT NULL "
+                    "GROUP BY owner_id, template_name, instance_key HAVING count(*) > 1"
+                )).fetchall()
+                if keyed_clashes:
+                    logger.error(
+                        "user_mcp_configs instance-key uniqueness NOT enforced: duplicate keyed "
+                        f"rows exist for {[(r[0], r[1], r[2]) for r in keyed_clashes]}. "
+                        "Deduplicate (e.g. via SQL) and restart the backend - the unique index "
+                        "is created automatically on the next boot."
+                    )
+                else:
+                    conn.execute(text(
+                        "CREATE UNIQUE INDEX IF NOT EXISTS uq_user_mcp_configs_instance_key "
+                        "ON user_mcp_configs (owner_id, template_name, instance_key) "
+                        "WHERE instance_key IS NOT NULL"
+                    ))
 
             # mcp_user_tool_keys.key_encrypted holds the Fernet token of the
             # plaintext tool key so the owner can re-view it later (password
@@ -3869,7 +3924,10 @@ async def discover_mcp_tools(
                    f"(dashboard > Connect) before discovering its tools.",
         )
 
-    result = await capture_tools_for_config(db, superuser, template, cfg_row)
+    # per_row=False (F6): the superuser route keeps writing the TEMPLATE row -
+    # the official capture every user's spec falls back to - not the caller's
+    # own config row (the user-facing discover route writes that one).
+    result = await capture_tools_for_config(db, superuser, template, cfg_row, per_row=False)
     return {
         "template_id": template_id,
         "tool_count": result["tool_count"],

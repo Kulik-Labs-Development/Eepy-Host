@@ -31,6 +31,7 @@ carry the normal CORS headers (harmless; the clients are non-browser).
 """
 
 import asyncio
+import hashlib
 import json
 import re
 from contextvars import ContextVar
@@ -42,6 +43,7 @@ from mcp import types
 from mcp.server.lowlevel.server import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from api import mcp_bridge, mcp_oauth, signed_files
@@ -50,6 +52,7 @@ from api.mcp_endpoints import (
     TEMPLATE_REGISTRY,
     TOOL_PARAMS,
     TOOL_SUMMARIES,
+    _effective_tools,
     _instance_row,
     _load_active_creds,
     _query_instance,
@@ -67,33 +70,68 @@ _current_mcp_user: ContextVar[User | None] = ContextVar("eepy_mcp_user", default
 
 _MCP_TOOL_NAME_MAX = 64
 
+# The hash tail a TRUNCATED name carries (F4): "-" + the first 10 hex chars of
+# sha256(the full composite name). It is unique per composite, so two long
+# tool names can never collide onto one truncated ref - and the call path
+# recognises it to map the truncated name back to the raw upstream tool name.
+_HASH_TAIL_RE = re.compile(r"-[0-9a-f]{10}$")
+
 
 def _sanitize_tool_name(name: str) -> str:
     return re.sub(r"[^a-zA-Z0-9_-]", "_", name)[:_MCP_TOOL_NAME_MAX]
 
 
 def _tool_ref(template_id: str, tool_name: str, instance_key: str | None = None) -> str:
-    """The MCP-side name for one Eepy tool.
+    """The MCP-side name for one Eepy tool (F4: budget-reserved).
 
     Primary instance: {template}__{tool} (unchanged — every client already
     pasted these names). Additional instances of the same template insert the
     instance key: {template}__{instance_key}__{tool}. Tool names may contain
     single underscores, so "__" is the separator everywhere.
+
+    The name is capped at the 64-char MCP tool-name budget. When the sanitized
+    composite would overflow, the TOOL part is truncated to the remaining
+    budget and a "-" + sha256(composite)[:10] tail is appended: unique per
+    composite (no collisions between long tool names) and callable (the call
+    path recomputes the refs for the candidate tools when a name carries the
+    tail). The prefix (template + instance key) stays intact whenever it fits,
+    so call routing still resolves the instance from the name.
     """
     if instance_key:
-        return _sanitize_tool_name(f"{template_id}__{instance_key}__{tool_name}")
-    return _sanitize_tool_name(f"{template_id}__{tool_name}")
+        composite = f"{template_id}__{instance_key}__{tool_name}"
+        prefix = _sanitize_tool_name(f"{template_id}__{instance_key}__")
+    else:
+        composite = f"{template_id}__{tool_name}"
+        prefix = _sanitize_tool_name(f"{template_id}__")
+    # Sanitize WITHOUT the 64-char truncation first: the length check below is
+    # what decides between the plain name and the budget-reserved form.
+    sanitized = re.sub(r"[^a-zA-Z0-9_-]", "_", composite)
+    if len(sanitized) <= _MCP_TOOL_NAME_MAX:
+        return sanitized
+    tail = "-" + hashlib.sha256(composite.encode("utf-8")).hexdigest()[:10]
+    budget = _MCP_TOOL_NAME_MAX - len(prefix) - len(tail)
+    if budget >= 1:
+        return prefix + _sanitize_tool_name(tool_name)[:budget] + tail
+    # Degenerate (a long template id + a 32-char key can eat the whole
+    # budget): keep the uniqueness guarantee (the hash tail) and truncate the
+    # prefix. The name stays <=64 and unique; routing for such a pathological
+    # name fails cleanly ("unknown template") instead of misrouting.
+    return (prefix[: max(1, _MCP_TOOL_NAME_MAX - len(tail))] + tail)[:_MCP_TOOL_NAME_MAX]
 
 
 # ---------------------------------------------------------------------------
 # Tool listing (per-user)
 # ---------------------------------------------------------------------------
 def _mcp_tools_for_template(template: MCPTemplate,
-                            instance_key: str | None = None) -> list[types.Tool]:
-    """MCP Tool objects for one INSTANCE of a template (discovered schemas when
-    available). Tool names carry the instance key for non-primary instances."""
+                            instance_key: str | None = None,
+                            row_capture: list[dict] | None = None) -> list[types.Tool]:
+    """MCP Tool objects for one INSTANCE of a template (F6: the row's own
+    per-connection capture is the effective schema when present, else the
+    template's discovered schemas). Tool names carry the instance key for
+    non-primary instances."""
     if template.runtime == "mcp-server":
-        tools = [t for t in (template.discovered_tools or []) if isinstance(t, dict) and t.get("name")]
+        tools = [t for t in (row_capture or template.discovered_tools or [])
+                 if isinstance(t, dict) and t.get("name")]
         if tools:
             return [
                 types.Tool(
@@ -149,10 +187,13 @@ def _mcp_tools_for_template(template: MCPTemplate,
     return out
 
 
-def _active_instances_sync(user: User) -> dict[str, list[str | None]]:
-    """template_id -> the user's ACTIVE instance selectors (None = primary).
+def _active_instances_sync(user: User) -> dict[str, list[tuple[str | None, list[dict] | None]]]:
+    """template_id -> the user's ACTIVE (instance selector, per-row capture)
+    pairs (None selector = primary).
 
     One entry per config ROW, so a template connected twice appears twice.
+    The capture is the row's OWN tools/list capture (F6) or None (the
+    template's official capture is the effective schema then).
     """
     db: Session = SessionLocal()
     try:
@@ -162,12 +203,18 @@ def _active_instances_sync(user: User) -> dict[str, list[str | None]]:
             .order_by(UserMCPConfig.created_at.asc(), UserMCPConfig.id.asc())
             .all()
         )
-        out: dict[str, list[str | None]] = {}
+        out: dict[str, list[tuple[str | None, list[dict] | None]]] = {}
         for r in rows:
             bucket = out.setdefault(r.template_name, [])
             key = (r.instance_key or "").strip().lower() or None
-            if key not in bucket:
-                bucket.append(key)
+            if any(existing == key for existing, _ in bucket):
+                continue
+            raw = r.discovered_tools_json
+            capture = (
+                [t for t in raw if isinstance(t, dict) and t.get("name")]
+                if isinstance(raw, list) and raw else None
+            )
+            bucket.append((key, capture or None))
         return out
     finally:
         db.close()
@@ -194,27 +241,33 @@ def _list_tools_sync(user: User) -> list[types.Tool]:
             template = active.get(template_id)
             if not template:
                 continue
-            for instance_key in instances:
-                tools.extend(_mcp_tools_for_template(template, instance_key))
+            for instance_key, row_capture in instances:
+                tools.extend(_mcp_tools_for_template(template, instance_key, row_capture))
         return tools
     finally:
         db.close()
 
 
 def _mark_used_sync(user_id: int, template_id: str, instance: str | None = None) -> None:
-    """Bump last_used_at on the config row that served the call."""
+    """Bump last_used_at on the config row that SERVED the call (F7).
+
+    Exact instance resolution - no fallback onto an arbitrary row: an unscoped
+    call bumps the unkeyed (primary) row, a keyed call bumps THAT row. (After
+    F3 an unscoped call can never even resolve creds for a keyed-only account,
+    so the no-fallback rule only ever skips a bump when the row is gone.)
+    """
     db: Session = SessionLocal()
     try:
-        rows = (
-            db.query(UserMCPConfig)
-            .filter(UserMCPConfig.owner_id == user_id, UserMCPConfig.template_name == template_id)
-            .order_by(UserMCPConfig.created_at.asc(), UserMCPConfig.id.asc())
-            .all()
-        )
-        cfg = next(
-            (r for r in rows if ((r.instance_key or "").strip().lower() or None) == instance),
-            rows[0] if rows else None,
-        )
+        query = db.query(UserMCPConfig).filter(
+            UserMCPConfig.owner_id == user_id,
+            UserMCPConfig.template_name == template_id,
+        ).order_by(UserMCPConfig.created_at.asc(), UserMCPConfig.id.asc())
+        if instance:
+            cfg = query.filter(UserMCPConfig.instance_key == instance).first()
+        else:
+            cfg = query.filter(
+                or_(UserMCPConfig.instance_key.is_(None), UserMCPConfig.instance_key == "")
+            ).first()
         if cfg:
             cfg.last_used_at = datetime.now(UTC)
             db.commit()
@@ -223,11 +276,13 @@ def _mark_used_sync(user_id: int, template_id: str, instance: str | None = None)
 
 
 def _load_template_creds(user: User, template_id: str,
-                         instance: str | None = None) -> tuple[MCPTemplate, dict[str, str]]:
-    """Template + decrypted credentials for one active INSTANCE (or HTTPException).
+                         instance: str | None = None) -> tuple[MCPTemplate, dict[str, str], list[dict] | None]:
+    """Template + decrypted credentials + the row's per-connection capture (F6)
+    for one active INSTANCE (or HTTPException).
 
     An instance key the caller does not own resolves to no row -> 404, exactly
-    like the REST proxy's /inst/{key} segment.
+    like the REST proxy's /inst/{key} segment. The capture is the row's own
+    tools/list capture (None = the template's official capture is effective).
     """
     db: Session = SessionLocal()
     try:
@@ -235,13 +290,19 @@ def _load_template_creds(user: User, template_id: str,
         if not template or not template.approved_by_admin or not template.enabled_global:
             raise HTTPException(status_code=404, detail=f"Unknown template '{template_id}'.")
         instance = _query_instance(instance)
-        if instance and not _instance_row(db, user, template_id, instance):
+        cfg_row = _instance_row(db, user, template_id, instance)
+        if instance and not cfg_row:
             raise HTTPException(
                 status_code=404,
                 detail=f"No active {template_id} connection for instance '{instance}'.",
             )
         creds = _load_active_creds(db, user, template_id, instance)
-        return template, creds
+        capture: list[dict] | None = None
+        if cfg_row is not None:
+            raw = cfg_row.discovered_tools_json
+            if isinstance(raw, list) and raw:
+                capture = [t for t in raw if isinstance(t, dict) and t.get("name")] or None
+        return template, creds, capture
     finally:
         db.close()
 
@@ -386,7 +447,7 @@ async def _call_tool(name: str, arguments: dict | None) -> types.CallToolResult:
         connected: list[dict[str, Any]] = []
         for tid in sorted(per_template):
             entry: dict[str, Any] = {"template": tid, "tools": per_template[tid]}
-            keyed = [k for k in (instances.get(tid) or []) if k]
+            keyed = [k for k, _capture in (instances.get(tid) or []) if k]
             if keyed:
                 # The agent needs the exact suffixes to build tool names.
                 entry["instances"] = keyed
@@ -412,12 +473,15 @@ async def _call_tool(name: str, arguments: dict | None) -> types.CallToolResult:
         return _error_result(f"Invalid tool name '{name}' - expected '<template>__<tool>'.")
 
     try:
-        template, creds = await asyncio.to_thread(_load_template_creds, user, template_id, instance_key)
+        template, creds, row_capture = await asyncio.to_thread(
+            _load_template_creds, user, template_id, instance_key)
     except HTTPException as exc:
         return _error_result(str(exc.detail))
 
     if template.runtime == "mcp-server":
-        known = {t.get("name") for t in (template.discovered_tools or []) if isinstance(t, dict)}
+        # F6: the caller's OWN per-connection capture is the effective tool
+        # schema when present; the template's official capture is the fallback.
+        known = {str(t["name"]) for t in _effective_tools(row_capture, template)}
 
         try:
             fresh = await mcp_oauth.ensure_fresh_token(user, template, creds)
@@ -425,18 +489,29 @@ async def _call_tool(name: str, arguments: dict | None) -> types.CallToolResult:
             return _error_result(str(exc.detail))
         if fresh is not None:
             creds = fresh
-        if known and tool_name not in known:
-            allowed = ", ".join(sorted(n for n in known if n))[:500]
+        # F4: exact-ref match first; a name that missed the known set but
+        # carries the truncated-name hash tail is remapped by recomputing the
+        # refs for the candidate tools (the truncated part is not the raw
+        # upstream tool name, the tail identifies the full composite).
+        upstream_name = tool_name
+        if known and tool_name not in known and _HASH_TAIL_RE.search(name):
+            for candidate in sorted(known):
+                if _tool_ref(template_id, candidate, instance_key) == name:
+                    upstream_name = candidate
+                    break
+        if known and upstream_name not in known:
+            allowed = ", ".join(sorted(known))[:500]
             return _error_result(f"Unknown tool '{tool_name}' for {template_id} (allowed: {allowed}).")
         try:
-            data, is_error = await mcp_bridge.bridge_call(user, template, creds, tool_name, arguments or {})
+            data, is_error = await mcp_bridge.bridge_call(user, template, creds, upstream_name, arguments or {})
         except mcp_bridge.BridgeError as exc:
             logger.warning(f"mcp-stream: {template_id}/{tool_name} bridge error for user {user.username}: {exc}")
             return _error_result(f"Sidecar call failed: {exc}")
-        if not is_error and template_id == "immich" and tool_name == "immich_assets_download_original":
+        if not is_error and template_id == "immich" and upstream_name == "immich_assets_download_original":
             rewritten = _rewrite_download_original(data, user.id)
             if rewritten is not None:
                 data, is_error = rewritten, False
+        # F7: bump the row that SERVED the call (exact instance resolution).
         await asyncio.to_thread(_mark_used_sync, user.id, template.id, instance_key)
         text = data if isinstance(data, str) else json.dumps(data, default=str, indent=2)
         if is_error:

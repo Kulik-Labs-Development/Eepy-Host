@@ -550,25 +550,67 @@ docker container in production), short-lived and idle-reaped.
   NULL/empty instance_key = the PRIMARY instance, which is what every row
   predating the feature holds, so **back-compat is total**: the 3-segment proxy
   shape `/api/mcp/proxy/{template}/{tool}` and every already-pasted URL resolve
-  the primary (unkeyed row preferred, oldest first). Additional instances ride
-  the PATH segment `/api/mcp/proxy/{template}/inst/{instance_key}/{tool}` (path,
-  not query: Open WebUI composes spec paths onto the pasted base URL) and the
-  native MCP tool name `{template}__{instance_key}__{tool}`. Upsert granularity
-  is (owner, template, instance) — saving one instance never touches another.
+  the primary — the UNKEYED row ONLY, oldest first; there is no fallback to a
+  keyed row, so a keyed-only account gets an explicit 404 naming the keyed
+  instances and the `?instance=` / `/inst/{key}` addressing instead of a silent
+  repoint (and an unscoped DELETE can never touch a keyed row). Additional
+  instances ride the PATH segment
+  `/api/mcp/proxy/{template}/inst/{instance_key}/{tool}` (path, not query: Open
+  WebUI composes spec paths onto the pasted base URL) and the native MCP tool
+  name `{template}__{instance_key}__{tool}`. Upsert granularity
+  is (owner, template, instance) — saving one instance never touches another,
+  and uniqueness is enforced AT THE DB by two PARTIAL unique indexes
+  (`uq_user_mcp_configs_primary_instance` on (owner, template) WHERE the key is
+  NULL/empty + `uq_user_mcp_configs_instance_key` on (owner, template,
+  instance_key) WHERE keyed; the model declares them for fresh installs,
+  `sync_database_schema()` rolls them forward on existing ones, and a duplicate
+  register that races the upsert maps to a 409 at the route). Register edit
+  semantics MERGE over the stored credentials: every NON-BLANK received value
+  overwrites, a blank/absent key keeps the stored value (any key — oauth token
+  blobs and out-of-schema keys survive an edit save; the wizard's edit mode
+  drops the HTML `required` attribute to match). Usage counting (`last_used_at`)
+  bumps the RESOLVED row — a keyed-instance call never bumps an arbitrary row.
   Deleting one instance tears sidecars down ONLY when no active row for the
   (user, template) pair remains (the bridge key is (user, template, creds-hash),
-  so instances sharing credentials share a sidecar). Tests:
+  so instances sharing credentials share a sidecar); the deleted row's bridge
+  key is marked DEAD before the delete commit (and revived on re-register of
+  the same credentials) so a concurrent call can never re-spawn the sidecar
+  after the kill. Tests: `backend/tests/test_mcp_multi_instance.py`.
+- **Per-connection tool capture + auto-discovery:** every config row can carry
+  its OWN tools/list capture (`UserMCPConfig.discovered_tools_json` +
+  `tools_captured_at` + `discovery_failed`). The USER discover route
+  (`POST /config/{tpl}/discover` — rate-limited on the same per-user budget as
+  the proxy/test, and its DB commits run off the event loop) and the
+  best-effort AUTO-capture that a successful register fires as a post-commit
+  background task (sidecar-backed mcp-server templates only; connect succeeds
+  regardless of the capture outcome) write the ROW's capture; the superuser
+  route keeps writing the template row (the official capture). The EFFECTIVE
+  schema for the proxy tool check, the OpenAPI spec entries and the native MCP
+  tools/list is the row's capture when present, else the template row — one
+  user's narrower capture never 404s another user's tools. The dashboard card
+  renders a captured/stale/failed badge from the row's capture state, and
+  manual Discover stays the debug re-capture (hidden on hosted/native cards —
+  the route 400s for them). Discovery spawns an EPHEMERAL probe sidecar keyed
+  per CALLING user (`key_for(user.id, ...)`) and its user-facing 502s stay
+  generic — the sidecar log tail stays in the backend logger. Tests:
   `backend/tests/test_mcp_multi_instance.py`.
 - **My MCP Servers tab (frontend):** `MCPServersPanel` mode="mine" delegates to
   `src/components/MyMcpServersSections.tsx` — configs grouped per template into
   a section per integration (header + "N instances" chip when a template has 2+
   active rows), one card per instance (status pill from `GET /config/status`,
-  tool count, hosted marker, proxy URL + copy, live test, per-card Discover,
-  edit wizard in instance mode, disconnect) and a stats block that is COLLAPSED
-  BY DEFAULT, fed by `GET /config/{template}/usage` (stub nulls until the
-  metering build). Per-instance open/closed state lives in that component so a
-  list refresh does not reset it. mode="library" (catalog + superuser Tool
-  Discovery) is untouched.
+  tool count, hosted marker — shown ONLY for runtime_config.url templates,
+  captured/stale/failed tool-capture badge, proxy URL + copy, live test,
+  per-card Discover, edit wizard in instance mode, disconnect) and a stats
+  block that is COLLAPSED BY DEFAULT, fed by `GET /config/{template}/usage`
+  (stub nulls until the metering build). Every section carries a "New instance"
+  button (single-row sections included — that is how a second row is born):
+  it opens the wizard in instance-CREATE mode (editable instance key, client-
+  validated against the server's alphabet; EDIT keeps the key read-only). The
+  Discover button is hidden on hosted/native/un-approved cards (the route
+  400s/404s for them) and the edit pencil is disabled (with a title) when the
+  template is no longer in templates/list — no dead modals. Per-instance
+  open/closed state lives in that component so a list refresh does not reset
+  it. mode="library" (catalog + superuser Tool Discovery) is untouched.
 - **AI Platform connector (native MCP):** `POST /api/mcp/mcp` is a real
   Model Context Protocol endpoint (mcp SDK `StreamableHTTPSessionManager`,
   **stateless** + JSON responses — multi-replica safe, no SSE buffering
@@ -758,13 +800,13 @@ All under `/api/mcp` (router prefix in `api/mcp_endpoints.py`):
 | `DELETE /api/mcp/api-keys/{key_id}` | Revoke a key (soft — the entry stays listed). `?hard=true` physically deletes the row (the UI "remove entry" action for revoked keys) | USER (owner) |
 | `POST /api/mcp/api-keys/{key_id}/reveal` | Re-view a key's plaintext after re-entering the account password (body `{"password": ...}`) — decrypts the Fernet copy stored at creation; 401 wrong password, 410 legacy key without a stored copy | USER |
 | `GET /api/mcp/templates/list` | Approved+enabled templates with config schemas + `repo_url` (upstream repo, author credit / code-audit link) | USER |
-| `POST /api/mcp/config/register` | Save credentials for a template (encrypted on write). Optional `instance_key` (+ `name_display`/`display_name`) — the upsert target is (owner, template, instance), so several instances of one template coexist; no key = the primary row | USER |
-| `GET /api/mcp/config/list` | User's active configs, one row per INSTANCE (`instance_key`, `name_display`, `last_error`; no plaintext creds) | USER |
+| `POST /api/mcp/config/register` | Save credentials for a template (encrypted on write). Optional `instance_key` (+ `name_display`/`display_name`) — the upsert target is (owner, template, instance), so several instances of one template coexist; no key = the primary row. Edit saves MERGE over the stored creds (blank/absent keys keep the stored values); a duplicate register races to a 409 (partial unique indexes); a successful register fires a best-effort post-commit auto-discovery (never fails the register) | USER |
+| `GET /api/mcp/config/list` | User's active configs, one row per INSTANCE (`instance_key`, `name_display`, `last_error`, `discovery_state` capture badge; no plaintext creds) | USER |
 | `GET /api/mcp/config/status` | Per active config row → `{id, state}` where state is `connected` (a live sidecar for its (user, template, creds) key on this node, or a hosted template), `idle` (active, no live sidecar) or `error` (`last_error` set) | USER |
 | `DELETE /api/mcp/config/{template_id}?instance=` | Remove ONE instance's config + stored creds. Sidecars are torn down only when no active row for the (user, template) pair remains (shared bridge key) | USER (owner) |
 | `GET /api/mcp/config/{template_id}/mcp-url?instance=` | Instance-scoped proxy URL (`/inst/{key}` segment for keyed instances) | USER |
 | `POST /api/mcp/config/{template_id}/test?instance=` | Test stored credentials live; the verdict is recorded on the row (`last_error`) | USER / Tool Key |
-| `POST /api/mcp/config/{template_id}/discover?instance=` | Per-user tool discovery: the SAME ephemeral-sidecar tools/list capture the superuser route uses (shared `capture_tools_for_config`), storing `discovered_tools` and returning the `{tool_count, added, removed, changed}` diff | USER |
+| `POST /api/mcp/config/{template_id}/discover?instance=` | Per-user tool discovery: the SAME ephemeral-sidecar tools/list capture the superuser route uses (shared `capture_tools_for_config`), storing the ROW's per-connection capture (`discovered_tools_json`) and returning the `{tool_count, added, removed, changed}` diff against the row's previous capture. Charged on the same per-user budget as the proxy/test; rate-limited 429 when over | USER |
 | `GET /api/mcp/config/{template_id}/usage?instance=` | Per-instance usage stats — **STUB** (`{calls, responses, series}` all null until the metering build counts them) | USER |
 | `GET/POST/PUT /api/mcp/proxy/{template_id}/{tool_name}` | The core proxy: decrypt in memory → call upstream → stream back. ALSO bound at `/api/mcp/{template_id}/{tool_name}` (no `proxy` segment) via `mcp_proxy_alias` so pre-fix Open WebUI spec imports (which call the base-URL + path shape) keep working | USER / Tool Key |
 | `POST /api/mcp/mcp` | The native MCP endpoint (AI Platform connector): streamable-HTTP JSON-RPC (`initialize`, `tools/list`, `tools/call`) served by `api/mcp_stream.py` — per-user tool list, proxy-equivalent calls, `eepy__status` built-in. NOT a FastAPI route (ASGI middleware + SDK session manager); see "Native MCP endpoint" below | USER / Tool Key |
@@ -772,7 +814,7 @@ All under `/api/mcp` (router prefix in `api/mcp_endpoints.py`):
 | `GET /superuser/mcp/templates` | Discovery state for every approved template (`tool_count`, `tools_discovered_at`) — backs the superuser Tool Discovery panel; `tool_count=0` means the OpenAPI spec serves untyped name-only tools for it | SUPERUSER |
 | `POST /superuser/mcp/templates/{template_id}/discover` | Run `tools/list` against the template's sidecar (superuser's own creds) and store the tool schemas | SUPERUSER |
 | `PATCH /superuser/mcp/templates/{template_id}/runtime` | Register/update a template's sidecar spec (`runtime`, `runtime_config`, approval flags) | SUPERUSER |
-| `GET /api/mcp/openapi.json` | Unified OpenAPI spec of ALL connected tools (Open WebUI import). Paths are `/proxy/{template_id}/{tool_name}` and `servers[0].url` is the base URL `.../api/mcp` — because Open WebUI appends spec paths to the PASTED base URL and ignores `servers[].url`, both compositions must yield the same route. A caller's ADDITIONAL template instances are published at `/proxy/{template_id}/inst/{instance_key}/{tool_name}` with the `{template}__{key}__{tool}` operation id — path segments, never query params, and only for the CALLER (a session JWT or Tool API Key presented on the fetch); an anonymous fetch keeps the primary-only document, so the public spec never publishes another user's instance labels. Also served at `/api/mcp/openapi.json/openapi.json` because Open WebUI auto-appends `/openapi.json` to the pasted URL (users paste the base URL `.../api/mcp`) | public |
+| `GET /api/mcp/openapi.json` | Unified OpenAPI spec of ALL connected tools (Open WebUI import). Paths are `/proxy/{template_id}/{tool_name}` and `servers[0].url` is the base URL `.../api/mcp` — because Open WebUI appends spec paths to the PASTED base URL and ignores `servers[].url`, both compositions must yield the same route. A caller's ADDITIONAL template instances are published at `/proxy/{template_id}/inst/{instance_key}/{tool_name}` with the `{template}__{key}__{tool}` operation id — path segments, never query params, and only for the CALLER (a session JWT or Tool API Key presented on the fetch); an anonymous fetch keeps the primary-only document, so the public spec never publishes another user's instance labels. Served `Cache-Control: no-store` (the body is per-caller on a public route). Also served at `/api/mcp/openapi.json/openapi.json` because Open WebUI auto-appends `/openapi.json` to the pasted URL (users paste the base URL `.../api/mcp`) | public |
 
 **Tool API Keys** are stored as a SHA-256 hash plus a Fernet-encrypted
 plaintext copy (`mcp_user_tool_keys` — the copy exists so the owner can
@@ -1025,13 +1067,19 @@ tool-server connector, with the identical one-key contract.
   would raise "not bound to a Session").
 - **tools/list is PER-USER:** only templates the caller has an ACTIVE
   `UserMCPConfig` for are listed — a tool you cannot call is not offered.
-  Schemas come from `discovered_tools` (admin discovery); undiscovered
-  mcp-server templates fall back to `runtime_config.tool_names`, then
-  `TEMPLATE_REGISTRY` (native), else an untyped `{"type":"object"}` —
-  arguments are forwarded verbatim upstream. Tool names are
-  `{template}__{tool}` for the PRIMARY instance and
+  Schemas come from the ROW's per-connection capture when present, else
+  `discovered_tools` (admin discovery); undiscovered mcp-server templates fall
+  back to `runtime_config.tool_names`, then `TEMPLATE_REGISTRY` (native), else
+  an untyped `{"type":"object"}` — arguments are forwarded verbatim upstream.
+  Tool names are `{template}__{tool}` for the PRIMARY instance and
   `{template}__{instance_key}__{tool}` for the caller's additional instances of
-  that template (sanitized to `[a-zA-Z0-9_-]`, max 64).
+  that template (sanitized to `[a-zA-Z0-9_-]`, max 64). A composite that would
+  overflow the 64-char budget gets a BUDGET-RESERVED form: the tool part is
+  truncated to the remaining budget and "-" + sha256(composite)[:10] is
+  appended — unique per composite (no truncation collisions) and callable: the
+  call path matches the exact ref first, then remaps a name carrying the hash
+  tail by recomputing the refs for the candidate tools. `tools/call` bumps
+  `last_used_at` on the RESOLVED row (exact instance resolution).
 - **tools/call routes exactly like the REST proxy:** the name is split on `__`;
   parts[0] is the template and, when parts[1] is one of that template's instance
   keys for the CALLER, it selects the instance (tool = the remaining parts joined
@@ -1186,7 +1234,12 @@ tool-server connector, with the identical one-key contract.
    - **Config deletion tears down sidecars:** `DELETE /api/mcp/config/{id}`
   also kills the user's live sidecars for that template immediately (they
   hold the user's decrypted creds in their env) instead of waiting for the
-  idle reaper.
+  idle reaper. The deleted row's bridge key is marked DEAD before the delete
+  commit (`mcp_bridge.mark_dead`) and the kill happens after, so a concurrent
+  call can never re-spawn the sidecar from the deleted credentials in the
+  spawn-after-kill window; `acquire_instance` refuses dead keys (clean
+  BridgeError -> 502 "re-connect"). Re-registering the SAME credentials
+  (`clear_dead`) revives the key.
 
 **Security note (sidecars run third-party code):** the `approved_by_admin` /
 `enabled_global` gate is the moderation layer. Containment in place today:
