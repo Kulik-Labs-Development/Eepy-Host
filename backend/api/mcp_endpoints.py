@@ -25,8 +25,10 @@ Security model:
 import asyncio
 import hashlib
 import html
+import json
 import re
 import secrets
+import uuid
 from datetime import UTC, datetime
 from typing import Any
 
@@ -499,6 +501,39 @@ def list_templates(
 # ---------------------------------------------------------------------------
 # Connection configuration (credential lifecycle)
 # ---------------------------------------------------------------------------
+def _remarkable_register_code(code: str) -> str:
+    """Exchange a reMarkable one-time code for a device token, on the server.
+
+    The device flow is a single POST (upstream remarkable_mcp.sync.
+    register_device, verified at submodule 5b8fa7f): the code + a fresh
+    device id in, the raw device token out. The token is returned in the
+    same JSON form the upstream writes to ~/.rmapi, so the sidecar's cloud
+    client consumes it unchanged (load_client_from_token). The one-time code
+    is single-use and expires quickly; a bad exchange maps to a 400 with the
+    user-facing cause. This is what makes the connect form server-side: the
+    user pastes the code, nothing runs on their own machine (12-12, Max).
+    """
+    url = "https://webapp-prod.cloud.remarkable.engineering/token/json/2/device/new"
+    body = {"code": code, "deviceDesc": "desktop-linux", "deviceID": str(uuid.uuid4())}
+    try:
+        resp = httpx.post(url, json=body, timeout=30)
+    except httpx.HTTPError as err:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Could not reach the reMarkable cloud to complete the registration: {err}",
+        ) from err
+    if resp.status_code == 200 and resp.text.strip():
+        return json.dumps({"devicetoken": resp.text.strip(), "usertoken": ""})
+    raise HTTPException(
+        status_code=400,
+        detail=(
+            "Registration with that one-time code failed. Codes are single-use and "
+            "expire quickly: get a fresh one at my.remarkable.com/device/desktop/connect "
+            "and try again."
+        ),
+    )
+
+
 @router.post("/config/register")
 def register_mcp_config(
     body: ConfigRegisterIn,
@@ -573,6 +608,17 @@ def register_mcp_config(
                     status_code=400,
                     detail="BookStack token must be the combined token_id:token_secret form.",
                 )
+    elif body.template_id == "remarkable":
+        # Server-side register (12-12, Max: the local-machine register flow is
+        # not acceptable for a hosted sidecar): the form field takes the
+        # one-time code and the host completes the device exchange, then the
+        # derived token flows through the normal Fernet path and reaches the
+        # sidecar via the 1:1 env mapping unchanged. A value that is already
+        # a token (the saved JSON form or a raw JWT) is passed through
+        # untouched, so an already-registered token still works.
+        raw_token = str(creds.get("REMARKABLE_TOKEN") or "").strip()
+        if raw_token and "devicetoken" not in raw_token and not raw_token.startswith("eyJ"):
+            creds["REMARKABLE_TOKEN"] = _remarkable_register_code(raw_token)
     else:
         # Edit semantics: an empty field means "keep the stored value" for
         # password fields (the UI cannot prefill them — secrets are never

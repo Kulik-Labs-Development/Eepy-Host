@@ -73,3 +73,21 @@ def test_remarkable_config_schema(client):
     assert schema["required"] == ["REMARKABLE_TOKEN"]
     assert schema["properties"]["REMARKABLE_TOKEN"]["type"] == "password"
     assert schema["properties"]["REMARKABLE_TOKEN"]["required"] is True
+
+
+def test_remarkable_no_local_register_flow_in_copy(client):
+    # 12-12 (Max: "that is not going to be acceptable"): the card must never
+    # tell the user to run a local command. The register happens server-side;
+    # the form takes the one-time code.
+    t = _template()
+    help_text = t.config_schema["properties"]["REMARKABLE_TOKEN"]["help"]
+    desc = t.description or ""
+    for blob in (help_text, desc):
+        # The defect was the INSTRUCTION to run a local command (the old
+        # "run `uvx remarkable-mcp --register CODE` on your own machine
+        # (not the tablet)"); the negation "nothing runs on your own
+        # machine" is fine copy.
+        assert "uvx remarkable-mcp" not in blob
+        assert "--register" not in blob
+        assert "machine (not the tablet)" not in blob
+        assert "~/.rmapi" not in blob

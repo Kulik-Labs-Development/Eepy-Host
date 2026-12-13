@@ -2948,7 +2948,7 @@ def seed_mcp_templates():
             "Access your reMarkable tablet through one connection (the "
             "remarkable-mcp tool set: browse, read, search, recent, image, "
             "export, and library management - upload, mkdir, move, rename, "
-            "delete). One-time setup: generate a one-time code at my.remarkable.com/device/desktop/connect, then run `remarkable-mcp --register CODE` on your machine (not the tablet); it saves the token to ~/.rmapi, so paste the contents of that file here (cloud transport). The Eepy host must be able to reach the "
+            "delete). One-time setup: get a one-time code at my.remarkable.com/device/desktop/connect and paste it here - the host completes the registration on the server and stores the token encrypted at rest, so nothing runs on your own machine and the tablet is not involved (cloud transport). The Eepy host must be able to reach the "
             "reMarkable cloud API. Tokens stay encrypted at rest. SSH / USB / "
             "local-dir alternative transports are documented in the upstream "
             "README but are not part of this default surface."
@@ -2959,10 +2959,10 @@ def seed_mcp_templates():
             "properties": {
                 "REMARKABLE_TOKEN": {
                     "type": "password",
-                    "label": "reMarkable Cloud Token",
-                    "placeholder": "contents of ~/.rmapi",
+                    "label": "reMarkable One-Time Code",
+                    "placeholder": "one-time code from my.remarkable.com/device/desktop/connect",
                     "help": (
-                        "One-time setup: generate a one-time code at my.remarkable.com/device/desktop/connect (in a browser), then run `uvx remarkable-mcp --register CODE` on your own machine (not the tablet). It saves the token to a small JSON file at ~/.rmapi (it does not print it) - paste the contents of that file here. The tablet is NOT involved (cloud transport talks to the reMarkable cloud API). SSH / USB / local-dir transports are an alternative - see the upstream README - but are NOT part of this default surface."
+                        "Get a one-time code at my.remarkable.com/device/desktop/connect (in a browser) and paste it here. Eepy Host completes the registration on the server: it exchanges the code for a token and stores it encrypted at rest (Fernet), so nothing runs on your own machine. If you already have a token, paste the token instead (the saved JSON or the raw token). The tablet is NOT involved (cloud transport talks to the reMarkable cloud API). SSH / USB / local-dir transports are an alternative - see the upstream README - but are NOT part of this default surface."
                     ),
                     "required": True,
                 },
