@@ -31,7 +31,7 @@ def test_main_endpoints_and_deps_are_sync():
     _assert_sync(main, [
         "root", "health",
         "get_current_user", "get_superuser",
-        "signup", "login",
+        "signup", "login", "delete_own_account",
         "get_profile", "update_profile", "upload_avatar",
         "list_all_users", "get_system_logs", "update_user_role",
         "reset_user_password", "delete_user_by_admin", "update_user_details",

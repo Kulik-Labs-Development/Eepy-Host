@@ -1,8 +1,13 @@
 "use client";
 
 import React, { useState, useEffect } from 'react';
-import { UserCircle, Mail, Lock, Camera, CreditCard, Wallet, LogOut } from 'lucide-react';
+import { UserCircle, Mail, Lock, Camera, CreditCard, Wallet, LogOut, ShieldAlert, X } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
+import { getApiUrl } from '@/lib/api';
+
+// The literal the user must type to arm the Delete button. The backend
+// re-checks the same string (case-sensitive) on POST /auth/delete-account.
+const DELETE_CONFIRMATION = 'DELETE';
 
 export default function AccountPage() {
   const { user, logout } = useAuth();
@@ -13,6 +18,14 @@ export default function AccountPage() {
   });
   const [isUploading, setIsUploading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+
+  // Danger zone: account self-delete. The Delete button stays disabled until
+  // the user has typed the literal DELETE into the confirm field.
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteConfirm, setDeleteConfirm] = useState('');
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   // Load profile data on mount
   useEffect(() => {
@@ -66,6 +79,66 @@ export default function AccountPage() {
       alert("An error occurred while uploading the image");
     } finally {
       setIsUploading(false);
+    }
+  };
+
+  const openDeleteModal = () => {
+    setDeletePassword('');
+    setDeleteConfirm('');
+    setDeleteError(null);
+    setShowDeleteModal(true);
+  };
+
+  const closeDeleteModal = () => {
+    if (isDeleting) return;
+    setShowDeleteModal(false);
+    setDeletePassword('');
+    setDeleteConfirm('');
+    setDeleteError(null);
+  };
+
+  const handleDeleteAccount = async () => {
+    setIsDeleting(true);
+    setDeleteError(null);
+    try {
+      // getApiUrl() (not the inline env expression the older handlers on this
+      // page use): it maps any *.eepy.host to the public API host, so the
+      // destructive call can never be pointed at a stale dev URL.
+      const response = await fetch(`${getApiUrl()}/auth/delete-account`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${localStorage.getItem('eepy_token')}`,
+        },
+        body: JSON.stringify({ password: deletePassword, confirm: deleteConfirm }),
+      });
+
+      if (response.ok) {
+        // Account and all of its data are gone. Clear the session through the
+        // AuthContext logout path (it also drops the stored token/user), then
+        // hard-navigate to the auth page — that supersedes the logout's own push
+        // to '/' and guarantees no stale in-memory user state survives. The old
+        // JWT is already dead server-side: there is no token blacklist, the sub
+        // lookup simply fails now.
+        logout();
+        window.location.replace('/auth');
+        return;
+      }
+
+      // 401 wrong password / 422 confirmation string / 400 superuser: show the
+      // server's own detail (safe strings, no secrets by design).
+      const data = await response.json().catch(() => null);
+      const detail = typeof data?.detail === 'string'
+        ? data.detail
+        : Array.isArray(data?.detail) && typeof data.detail[0]?.msg === 'string'
+          ? data.detail[0].msg
+          : 'Account deletion failed.';
+      setDeleteError(detail);
+    } catch (error) {
+      console.error('Delete account error:', error);
+      setDeleteError('An error occurred while deleting the account.');
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -241,8 +314,99 @@ export default function AccountPage() {
               </div>
             </div>
           </div>
+
+          {/* Danger Zone */}
+          <div className="panel pixel-caps p-4 sm:p-6 md:p-8 space-y-4 [--cap:theme('colors.eepy.ember')] relative overflow-hidden">
+            <div className="absolute left-0 top-0 w-1.5 h-full bg-eepy-ember" />
+            <h3 className="font-pixel font-bold text-lg text-eepy-ember mb-4 flex items-center gap-2">
+              <ShieldAlert size={18} /> Danger Zone
+            </h3>
+            <p className="text-sm font-body text-ink-dim">
+              Deleting your account deletes every connection, tool key and stored credential. This cannot be undone.
+            </p>
+            <button
+              onClick={openDeleteModal}
+              className="btn btn-danger px-6 py-2.5 text-xs"
+            >
+              Delete account
+            </button>
+          </div>
         </div>
       </div>
+
+      {showDeleteModal && (
+        <div className="fixed inset-0 bg-night-deep/80 flex items-end sm:items-center justify-center sm:p-4 z-[999] backdrop-blur-sm">
+          <div className="panel pixel-caps border-eepy-ember/70 p-4 sm:p-6 max-w-md w-full relative shadow-pixel-lg max-h-[92vh] overflow-y-auto [--cap:theme('colors.eepy.ember')]">
+            <header className="flex items-center justify-between mb-6 pb-4 border-b-2 border-night-line gap-3">
+              <h2 className="font-pixel font-bold text-base sm:text-lg flex items-center gap-2 text-ink">
+                <ShieldAlert className="text-eepy-ember" size={18} shrink-0 />
+                Delete account
+              </h2>
+              <button
+                onClick={closeDeleteModal}
+                disabled={isDeleting}
+                className="btn-icon shrink-0"
+                aria-label="Close"
+              >
+                <X size={16} />
+              </button>
+            </header>
+
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <label className="label-pixel" htmlFor="delete-account-password">Password</label>
+                <input
+                  id="delete-account-password"
+                  type="password"
+                  autoComplete="current-password"
+                  placeholder="••••••••"
+                  className="input-pixel"
+                  value={deletePassword}
+                  onChange={(e) => setDeletePassword(e.target.value)}
+                  disabled={isDeleting}
+                />
+              </div>
+
+              <div className="space-y-2">
+                <label className="label-pixel" htmlFor="delete-account-confirm">Type DELETE to confirm</label>
+                <input
+                  id="delete-account-confirm"
+                  type="text"
+                  autoComplete="off"
+                  placeholder="DELETE"
+                  className="input-pixel"
+                  value={deleteConfirm}
+                  onChange={(e) => setDeleteConfirm(e.target.value)}
+                  disabled={isDeleting}
+                />
+              </div>
+
+              {deleteError && (
+                <p className="text-sm mt-3 p-2.5 font-body border-l-4 text-eepy-ember border-eepy-ember bg-eepy-ember/5">
+                  {deleteError}
+                </p>
+              )}
+
+              <div className="flex flex-col sm:flex-row gap-3 pt-2">
+                <button
+                  onClick={closeDeleteModal}
+                  disabled={isDeleting}
+                  className="btn btn-ghost flex-1 py-2.5 text-xs"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={handleDeleteAccount}
+                  disabled={isDeleting || deleteConfirm !== DELETE_CONFIRMATION}
+                  className="btn btn-danger flex-1 py-2.5 text-xs"
+                >
+                  {isDeleting ? 'Deleting...' : 'Delete account'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -3309,6 +3309,48 @@ def get_superuser(current_user: User = Depends(get_current_user)):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Operation restricted to superusers only")
     return current_user
 
+# ---------------------------------------------------------------------------
+# Shared account teardown — ONE implementation, two callers:
+#   DELETE /superuser/users/{user_id}  (superuser removes someone else)
+#   POST   /auth/delete-account        (a user removes their own account)
+# Keeping the sequence in a single place means a new user-owned table can never
+# be orphaned by one of the two paths.
+# ---------------------------------------------------------------------------
+def purge_user_data(db: Session, user: User) -> None:
+    """Delete EVERY row one account owns, then the account itself.
+
+    Order matters:
+      1. Live sidecars FIRST — a running sidecar holds the user's DECRYPTED
+         credentials in its process env, so it must not outlive the account
+         (same standard as the per-config delete route in
+         api/mcp_endpoints.py). Killed per the user's own config templates.
+      2. Then the durable rows (template requests, sidecar tracking, tool
+         keys, MCP configs) and finally the User row, in one commit.
+
+    Avatar: there is nothing to unlink. POST /user/avatar stores the picture as
+    a base64 data-URI in the `users.profile_picture` column — a column ON the
+    user row, never a file on disk — so the avatar disappears with the row.
+
+    Raises whatever the database raises; the callers own the rollback and the
+    500 mapping so each route keeps its own message. Nothing is logged here:
+    the caller that knows the actor writes the log line.
+    """
+    from models.mcp_models import (
+        MCPSidecar,
+        MCPTemplateRequest,
+        MCPUserToolKey,
+        UserMCPConfig,
+    )
+
+    for cfg in db.query(UserMCPConfig).filter(UserMCPConfig.owner_id == user.id).all():
+        mcp_bridge.kill_instances_for_user(user.id, cfg.template_name)
+    db.query(MCPTemplateRequest).filter(MCPTemplateRequest.requester_id == user.id).delete(synchronize_session=False)
+    db.query(MCPSidecar).filter(MCPSidecar.owner_id == user.id).delete(synchronize_session=False)
+    db.query(MCPUserToolKey).filter(MCPUserToolKey.owner_id == user.id).delete(synchronize_session=False)
+    db.query(UserMCPConfig).filter(UserMCPConfig.owner_id == user.id).delete(synchronize_session=False)
+    db.delete(user)
+    db.commit()
+
 @app.get("/")
 def root():
     return {"status": "online", "message": "Welcome to Eepy Host API. Stay cozy."}
@@ -3421,6 +3463,69 @@ def login(
     except Exception:
         logger.exception("Unexpected error during login")
         raise HTTPException(status_code=500, detail="Internal server error") from None
+
+class AccountDeleteIn(BaseModel):
+    """Body for POST /auth/delete-account: re-entered password + typed confirmation."""
+
+    password: str
+    confirm: str
+
+
+@app.post("/auth/delete-account")
+def delete_own_account(
+    body: AccountDeleteIn,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Delete the CALLER's own account and every row it owns.
+
+    SESSION JWT ONLY. This route deliberately uses `get_current_user` and NOT
+    the `get_current_user_or_key` dependency the proxy / connection-test routes
+    use: a Tool API Key (eekey_...) is a tool-surface credential that lives in
+    Open WebUI and MCP client configs, and it must never be able to erase an
+    account. `get_current_user` accepts nothing but a signed session JWT, so an
+    eekey bearer is rejected here before the body is even looked at.
+
+    Re-authentication: `password` is re-checked with the SAME bcrypt comparison
+    the login route uses (wrong password -> 401; the account always exists here
+    because the JWT resolved it, so there is nothing to enumerate), and
+    `confirm` must equal the literal "DELETE" (case-sensitive, else 422) so the
+    deletion is always a deliberate act.
+
+    Superusers are refused (400): the admin delete path needs at least one
+    superuser, so letting one erase their own account from here could orphan it.
+
+    JWT invalidation: there is NO token blacklist. The JWT stays signed and
+    unexpired, but every authenticated route resolves the caller by looking the
+    token's `sub` up in the users table — once this row is gone that lookup
+    fails and the token is rejected everywhere. That failed lookup IS the
+    invalidation mechanism. Clients should still drop their stored token on
+    success (the dashboard does).
+
+    Avatar: stored as a base64 data-URI in the `users.profile_picture` column
+    (see POST /user/avatar), i.e. a column ON the user row rather than a file on
+    disk — so it is removed together with the row and there is nothing to
+    unlink.
+    """
+    if body.confirm != "DELETE":
+        raise HTTPException(status_code=422, detail="Confirmation text must be exactly DELETE.")
+    if current_user.role == UserRole.SUPERUSER:
+        raise HTTPException(status_code=400, detail="Superuser accounts cannot delete their own account.")
+    if not verify_password(body.password[:72], current_user.hashed_password):
+        raise HTTPException(status_code=401, detail="Incorrect password.")
+
+    # Captured before the purge: the row (and its ORM object) is gone after it.
+    user_id = current_user.id
+    try:
+        # Same shared teardown the superuser delete route uses.
+        purge_user_data(db, current_user)
+    except Exception:
+        db.rollback()
+        logger.exception(f"Account self-deletion failed for user {user_id}")
+        raise HTTPException(status_code=500, detail="Account deletion failed during cleanup; the account was not deleted.") from None
+    # ONE line, the user id and nothing else — no username, no email.
+    logger.info(f"Account deleted by its owner: user_id={user_id}")
+    return {"message": "Account deleted."}
 
 @app.get("/user/profile")
 def get_profile(current_user: User = Depends(get_current_user)):
@@ -3595,23 +3700,9 @@ def delete_user_by_admin(user_id: int, superuser: User = Depends(get_superuser),
         raise HTTPException(status_code=400, detail="You cannot delete your own superuser account")
     username = target_user.username
     try:
-        # The user's live sidecars carry their DECRYPTED credentials in the
-        # process env - tear them down before the config rows go, same
-        # standard as the per-config delete route (api/mcp_endpoints.py:681).
-        from models.mcp_models import (
-            MCPSidecar,
-            MCPTemplateRequest,
-            MCPUserToolKey,
-            UserMCPConfig,
-        )
-        for cfg in db.query(UserMCPConfig).filter(UserMCPConfig.owner_id == target_user.id).all():
-            mcp_bridge.kill_instances_for_user(target_user.id, cfg.template_name)
-        db.query(MCPTemplateRequest).filter(MCPTemplateRequest.requester_id == target_user.id).delete(synchronize_session=False)
-        db.query(MCPSidecar).filter(MCPSidecar.owner_id == target_user.id).delete(synchronize_session=False)
-        db.query(MCPUserToolKey).filter(MCPUserToolKey.owner_id == target_user.id).delete(synchronize_session=False)
-        db.query(UserMCPConfig).filter(UserMCPConfig.owner_id == target_user.id).delete(synchronize_session=False)
-        db.delete(target_user)
-        db.commit()
+        # Teardown lives in the shared purge_user_data() so the self-delete
+        # route (/auth/delete-account) can never drift from this one.
+        purge_user_data(db, target_user)
     except HTTPException:
         db.rollback()
         raise

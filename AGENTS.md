@@ -835,6 +835,26 @@ source of truth.
   demote the account via `PATCH /superuser/users/{user_id}/role` and
   change the env value. (Pre-launch sweep decision item "keep or
   document" — Max, 2026-11-27: keep, documented here.)
+- **Account self-delete (`POST /auth/delete-account`)** — a user can erase
+  their own account and EVERY row they own. Guarded three ways: session JWT
+  only (`Depends(get_current_user)`, never the `or_key` dependency — a Tool
+  API Key must not be able to delete an account), the account password
+  re-entered and re-verified with the SAME bcrypt check `/auth/login` uses
+  (401 on a mismatch), and a `confirm` field that must equal the literal
+  `DELETE` (case-sensitive, else 422). Superusers are refused with 400 so the
+  admin delete path can never orphan itself. The teardown is ONE shared
+  helper, `purge_user_data(db, user)` in `main.py`, called by BOTH this route
+  and `DELETE /superuser/users/{user_id}` — kill the user's live sidecars per
+  config template (they hold the DECRYPTED credentials in their process env),
+  then delete `MCPTemplateRequest` / `MCPSidecar` / `MCPUserToolKey` /
+  `UserMCPConfig` rows and finally the User row. **Add any new user-owned
+  table to that helper**, or one of the two delete paths will orphan it.
+  Avatar: `POST /user/avatar` stores a base64 data-URI in the
+  `users.profile_picture` COLUMN, so there is no file to unlink — it dies with
+  the row. Logging: one line carrying the user ID only. JWT invalidation: no
+  blacklist — the token's `sub` lookup simply fails afterwards, which is what
+  makes scoped routes reject it. Tests:
+  `backend/tests/test_account_delete.py`.
 - **Known open trade-offs** (pre-launch, see also the sidecar security note
   above): sidecar images deploy as `:latest` (digest-pin before trusting
   community repos); sidecar egress is unrestricted (egress proxy/allowlist
