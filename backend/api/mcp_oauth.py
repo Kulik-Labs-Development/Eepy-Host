@@ -334,9 +334,15 @@ def _guard_endpoint(url: str) -> None:
     _guarded_endpoints.add(url)
 
 
-def build_authorize_url(template: MCPTemplate, user_id: int, base_url: str) -> str:
+def build_authorize_url(template: MCPTemplate, user_id: int, base_url: str,
+                        instance_key: str | None = None) -> str:
     """The provider authorize URL the user's browser must visit (PKCE S256,
-    state = short-lived server-signed JWT carrying the code verifier)."""
+    state = short-lived server-signed JWT carrying the code verifier).
+
+    ``instance_key`` (F19) rides the state as ``ik``: the callback is a PUBLIC
+    browser redirect with no session, so the signed state is the only place the
+    target INSTANCE can survive the round trip. Omit it for the primary.
+    """
     cfg = complete_config_for_user(template, user_id)
     _guard_endpoint(str(cfg["authorize_endpoint"]))
     _guard_endpoint(str(cfg["token_endpoint"]))
@@ -347,7 +353,7 @@ def build_authorize_url(template: MCPTemplate, user_id: int, base_url: str) -> s
         hashlib.sha256(verifier.encode("utf-8")).digest()
     ).decode("ascii").rstrip("=")
     state = create_access_token(
-        {"sub": str(user_id), "tid": template.id, "cv": verifier},
+        {"sub": str(user_id), "tid": template.id, "cv": verifier, "ik": (instance_key or "")},
         expires_delta=timedelta(seconds=STATE_TTL_SECONDS),
     )
     params: dict[str, str] = {
@@ -367,8 +373,12 @@ def build_authorize_url(template: MCPTemplate, user_id: int, base_url: str) -> s
 
 
 def decode_state(state: str) -> dict[str, Any] | None:
-    """Validate the callback's state JWT. Returns {sub, tid, cv} or None on any
-    failure (bad signature, expired, wrong shape)."""
+    """Validate the callback's state JWT. Returns {sub, tid, cv, ik?} or None on
+    any failure (bad signature, expired, wrong shape).
+
+    ``ik`` is the target INSTANCE key (F19); a state signed before that field
+    existed carries none, which reads as the primary instance.
+    """
     payload = decode_access_token(state)
     if not payload or "cv" not in payload or "tid" not in payload or "sub" not in payload:
         return None
@@ -616,20 +626,33 @@ def tokens_to_creds(tokens: dict[str, Any]) -> dict[str, str]:
     return blob
 
 
-def store_tokens(user_id: int, template: MCPTemplate, creds: dict[str, str]) -> None:
+def store_tokens(user_id: int, template: MCPTemplate, creds: dict[str, str],
+                 instance_key: str | None = None) -> None:
     """Encrypt + upsert the user's config row for the template with the token
     blob, MERGED over any stored config fields (per-tenant values like the
-    Microsoft 365 client ID must survive the token round trip). Raises
-    ValueError when no encryption key is configured (the caller surfaces a
-    clean error instead of a 500)."""
+    Microsoft 365 client ID must survive the token round trip).
+
+    INSTANCE-SCOPED (F19): ``instance_key`` names the instance the login was
+    started for (it rides the signed OAuth state, which is all the public
+    callback has to go on). The target row is resolved with the SAME resolver
+    every other path uses - ``api.mcp_endpoints._instance_row_for_owner``:
+    the keyed row for a named instance, the UNKEYED primary otherwise. Never
+    an arbitrary ``.first()``: that repointed an existing connection at the
+    new account's tokens and left the new row credential-less. A keyed login
+    whose row does not exist yet CREATES that keyed row.
+
+    Raises ValueError when no encryption key is configured (the caller
+    surfaces a clean error instead of a 500). An IntegrityError from the
+    partial unique index (two concurrent callbacks for one instance) is left
+    to propagate - the caller turns it into a clean conflict page.
+    """
+    # Function-local: api.mcp_endpoints imports this module at import time.
+    from api.mcp_endpoints import _instance_row_for_owner
+
+    key = (instance_key or "").strip() or None
     db: Session = SessionLocal()
     try:
-        row = (
-            db.query(UserMCPConfig)
-            .filter(UserMCPConfig.owner_id == user_id,
-                    UserMCPConfig.template_name == template.id)
-            .first()
-        )
+        row = _instance_row_for_owner(db, user_id, template.id, key)
         if row:
             # Merge (never replace): per-tenant config fields (e.g. the
             # Microsoft 365 client ID) live in the same blob and must
@@ -647,6 +670,7 @@ def store_tokens(user_id: int, template: MCPTemplate, creds: dict[str, str]) -> 
             row = UserMCPConfig(
                 owner_id=user_id,
                 template_name=template.id,
+                instance_key=key,
                 name_display=f"{template.name} login",
                 credentials_json=encrypt_credentials(creds),
                 is_active=True,
@@ -656,7 +680,10 @@ def store_tokens(user_id: int, template: MCPTemplate, creds: dict[str, str]) -> 
     finally:
         db.close()
     # Log the event, never the values.
-    logger.info(f"OAuth: stored tokens for user {user_id} template {template.id}")
+    logger.info(
+        f"OAuth: stored tokens for user {user_id} template {template.id}"
+        + (f" instance={key}" if key else "")
+    )
 
 
 _refresh_locks: dict[tuple[int, str], asyncio.Lock] = {}
@@ -680,13 +707,18 @@ def _refresh_detail(template: MCPTemplate) -> str:
 
 
 async def ensure_fresh_token(user: User, template: MCPTemplate,
-                             creds: dict[str, str]) -> dict[str, str] | None:
+                             creds: dict[str, str],
+                             instance_key: str | None = None) -> dict[str, str] | None:
     """Refresh the stored OAuth access token shortly before it expires.
 
     Returns the NEW credentials dict when a refresh happened, or None when no
     refresh was needed (non-OAuth blob, no expiry data, still fresh). Raises
     HTTPException 409 when the token is expired but unrefreshable (the stored
     blob is unusable — the same status class the decrypt-failure path uses).
+
+    ``instance_key`` (F19) names the instance whose token is being refreshed:
+    the row is re-read and re-written under that exact key, so a keyed
+    instance's refresh can never land on the primary row.
     """
     cfg = oauth_config(template)
     if not cfg or not creds.get("access_token"):
@@ -703,16 +735,14 @@ async def ensure_fresh_token(user: User, template: MCPTemplate,
 
     async with _refresh_lock(user.id, template.id):
         # Double-check under the lock: a parallel call may have just refreshed.
+        # Function-local import (api.mcp_endpoints imports this module).
+        from api.mcp_endpoints import _instance_row_for_owner
+
         db: Session = SessionLocal()
         row: UserMCPConfig | None = None
         current: dict[str, str] = {}
         try:
-            row = (
-                db.query(UserMCPConfig)
-                .filter(UserMCPConfig.owner_id == user.id,
-                        UserMCPConfig.template_name == template.id)
-                .first()
-            )
+            row = _instance_row_for_owner(db, user.id, template.id, instance_key or None)
             if row and row.is_active:
                 current = decrypt_credentials(row.credentials_json)
         finally:
@@ -772,7 +802,7 @@ async def ensure_fresh_token(user: User, template: MCPTemplate,
             logger.warning(f"OAuth: refresh failed for user {user.id} template {template.id}: {exc}")
             raise HTTPException(status_code=409, detail=_refresh_detail(template)) from exc
         fresh = tokens_to_creds(tokens)
-        store_tokens(user.id, template, fresh)
+        store_tokens(user.id, template, fresh, instance_key)
         # Return the merged blob, not the token-only dict: every caller
         # passes this straight to bridge_call, and url-templated sidecars
         # (Zoho) resolve their endpoint from a non-token field in the

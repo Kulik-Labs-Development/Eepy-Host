@@ -81,6 +81,23 @@ def _sanitize_tool_name(name: str) -> str:
     return re.sub(r"[^a-zA-Z0-9_-]", "_", name)[:_MCP_TOOL_NAME_MAX]
 
 
+def _declared_tool_names(template: MCPTemplate) -> list[str]:
+    """The best-effort tool names of a template with NO captured schemas.
+
+    ``runtime_config.tool_names`` when the admin declared them, else the legacy
+    registry's tool map. ONE source for both the listing (the names
+    tools/list offers before discovery) and the call path's remap candidates
+    (F26b): a name the listing offered must always be one the call path can
+    map back to its raw upstream tool.
+    """
+    rctx = template.runtime_config or {}
+    names = [str(n) for n in (rctx.get("tool_names") or [])]
+    if not names:
+        entry = TEMPLATE_REGISTRY.get(template.id)
+        names = list(entry["tool_map"].keys()) if entry else []
+    return [str(n) for n in names]
+
+
 def _tool_ref(template_id: str, tool_name: str, instance_key: str | None = None) -> str:
     """The MCP-side name for one Eepy tool (F4: budget-reserved).
 
@@ -143,11 +160,7 @@ def _mcp_tools_for_template(template: MCPTemplate,
             ]
         # Not discovered yet: expose the best-effort names so the integration
         # is usable immediately (arguments are forwarded verbatim upstream).
-        rctx = template.runtime_config or {}
-        names = [str(n) for n in (rctx.get("tool_names") or [])]
-        if not names:
-            entry = TEMPLATE_REGISTRY.get(template.id)
-            names = list(entry["tool_map"].keys()) if entry else []
+        names = _declared_tool_names(template)
         return [
             types.Tool(
                 name=_tool_ref(template.id, n, instance_key),
@@ -484,7 +497,7 @@ async def _call_tool(name: str, arguments: dict | None) -> types.CallToolResult:
         known = {str(t["name"]) for t in _effective_tools(row_capture, template)}
 
         try:
-            fresh = await mcp_oauth.ensure_fresh_token(user, template, creds)
+            fresh = await mcp_oauth.ensure_fresh_token(user, template, creds, instance_key)
         except HTTPException as exc:
             return _error_result(str(exc.detail))
         if fresh is not None:
@@ -493,9 +506,15 @@ async def _call_tool(name: str, arguments: dict | None) -> types.CallToolResult:
         # carries the truncated-name hash tail is remapped by recomputing the
         # refs for the candidate tools (the truncated part is not the raw
         # upstream tool name, the tail identifies the full composite).
+        # F26b: the candidates are the effective schema when there IS one; for
+        # an undiscovered template the offered names come from the template's
+        # declared tool_names, so those are the candidates - skipping the remap
+        # on an empty known set forwarded the truncated+hash-tail name to the
+        # upstream verbatim.
+        candidates = sorted(known) or sorted(_declared_tool_names(template))
         upstream_name = tool_name
-        if known and tool_name not in known and _HASH_TAIL_RE.search(name):
-            for candidate in sorted(known):
+        if candidates and tool_name not in known and _HASH_TAIL_RE.search(name):
+            for candidate in candidates:
                 if _tool_ref(template_id, candidate, instance_key) == name:
                     upstream_name = candidate
                     break

@@ -128,6 +128,14 @@ class ConfigOut(BaseModel):
     # The per-connection tool-capture badge (F18): "captured" / "stale" /
     # "failed" / None (nothing captured or attempted yet - the card hides it).
     discovery_state: str | None = None
+    # F21: the tool count this connection can ACTUALLY serve (the row's own
+    # capture when it has one, else the template's official capture) and the
+    # count of the ROW's own capture (None when the row has none). The card
+    # renders the effective count, so the number on it is the number the
+    # caller can use, and shows the official count as a delta hint when the
+    # row's capture is narrower than the template's.
+    effective_tool_count: int | None = None
+    captured_tool_count: int | None = None
     is_active: bool
     created_at: datetime | None
     last_used_at: datetime | None
@@ -187,7 +195,25 @@ def _discovery_state(cfg: UserMCPConfig, template: MCPTemplate | None) -> str | 
     return None
 
 
+def _config_tool_counts(cfg: UserMCPConfig,
+                        template: MCPTemplate | None) -> tuple[int, int | None]:
+    """(effective tool count, the row's own capture count) for one config row.
+
+    F21: the EFFECTIVE count is what the proxy tool check, the OpenAPI spec
+    entries and the native tools/list serve for this row (``_effective_tools``
+    - the row's capture when present, else the template's official capture), so
+    it is what the dashboard card must advertise. The second value is the row's
+    own capture size, or None when the row carries no capture (the template's
+    official capture is in force and the two numbers are the same).
+    """
+    capture = _parse_row_capture(cfg.discovered_tools_json)
+    official = [t for t in ((template.discovered_tools if template else None) or [])
+                if isinstance(t, dict) and t.get("name")]
+    return (len(capture or official), (len(capture) if capture else None))
+
+
 def _config_to_out(cfg: UserMCPConfig, template: MCPTemplate | None = None) -> ConfigOut:
+    effective, captured = _config_tool_counts(cfg, template)
     return ConfigOut(
         id=cfg.id,
         template_name=cfg.template_name,
@@ -195,6 +221,8 @@ def _config_to_out(cfg: UserMCPConfig, template: MCPTemplate | None = None) -> C
         instance_key=(cfg.instance_key or None),
         last_error=cfg.last_error,
         discovery_state=_discovery_state(cfg, template),
+        effective_tool_count=effective,
+        captured_tool_count=captured,
         is_active=cfg.is_active,
         created_at=cfg.created_at,
         last_used_at=cfg.last_used_at,
@@ -247,9 +275,9 @@ def _query_instance(raw: str | None) -> str | None:
     return key or None
 
 
-def _instance_row(db: Session, user: User, template_id: str,
-                  instance: str | None = None) -> UserMCPConfig | None:
-    """The user's config row for (user, template, instance).
+def _instance_row_for_owner(db: Session, owner_id: int, template_id: str,
+                            instance: str | None = None) -> UserMCPConfig | None:
+    """The config row for (owner, template, instance) - THE instance resolver.
 
     instance=None resolves the PRIMARY row: the UNKEYED row (NULL/empty
     instance_key), oldest first - which is every legacy row. There is NO
@@ -258,9 +286,14 @@ def _instance_row(db: Session, user: User, template_id: str,
     404 with explicit addressing guidance instead of a silent repoint onto an
     arbitrary instance. An explicit instance key matches that row exactly
     (404 upstream when absent).
+
+    Keyed on the OWNER ID rather than a User object so callers that hold only
+    an id - the OAuth token writer (``api.mcp_oauth.store_tokens`` runs with
+    its own session, outside any request) - resolve through this ONE
+    implementation instead of an ad-hoc query that can drift from it.
     """
     query = db.query(UserMCPConfig).filter(
-        UserMCPConfig.owner_id == user.id,
+        UserMCPConfig.owner_id == owner_id,
         UserMCPConfig.template_name == template_id,
     )
     if instance:
@@ -272,13 +305,28 @@ def _instance_row(db: Session, user: User, template_id: str,
     )
 
 
+def _instance_row(db: Session, user: User, template_id: str,
+                  instance: str | None = None) -> UserMCPConfig | None:
+    """The user's config row for (user, template, instance).
+
+    Thin wrapper over ``_instance_row_for_owner`` - the resolution rules
+    (primary = the unkeyed row, no keyed fallback) live there.
+    """
+    return _instance_row_for_owner(db, user.id, template_id, instance)
+
+
 def _instance_row_for_write(db: Session, user: User, template_id: str,
                            instance: str | None = None) -> UserMCPConfig | None:
     """The row an upsert targets: EXACT instance-key match, no fallback.
 
-    The read path (_instance_row) falls back to the oldest row so a legacy URL
-    always resolves; the write path must NOT - registering the primary instance
-    must never overwrite a keyed instance's credentials.
+    BOTH paths are unkeyed-only for the primary (NULL/empty instance_key,
+    oldest first) and NEITHER falls back to a keyed row. A keyed instance is a
+    separate connection with its own credentials, so a request that names no
+    instance must never resolve onto one: registering the primary would
+    overwrite a keyed instance's credentials, and an unscoped read would
+    silently ride credentials the caller never addressed. (The read path used
+    to fall back to the oldest row for legacy URLs; that fallback was removed
+    - do not reintroduce it.)
     """
     query = db.query(UserMCPConfig).filter(
         UserMCPConfig.owner_id == user.id,
@@ -841,6 +889,15 @@ def _auto_discover_eligible(template: MCPTemplate) -> bool:
     return True
 
 
+# F20: concurrent auto-captures are deduped per (user, template, credentials) -
+# the SAME identity a sidecar is keyed on. A register of one template is an
+# upsert (the row count never grows and nothing else bounds it), so without
+# this guard an N-deep register loop spawns N sidecars of the same image from
+# the same credentials. Node-local by nature: the task runs in the process
+# that took the request, and only that process can hold the capture.
+_AUTO_CAPTURE_INFLIGHT: set[str] = set()
+
+
 async def auto_discover_after_register(user_id: int, template_id: str,
                                        instance_key: str | None) -> None:
     """The background best-effort capture behind POST /config/register (F18).
@@ -849,8 +906,15 @@ async def auto_discover_after_register(user_id: int, template_id: str,
     OWN session (the request's is closed by then). A capture failure is logged
     and marked on the row (capture_tools_for_config sets discovery_failed);
     it must never surface as a register error - the connect already succeeded.
+
+    Bounded on BOTH axes (F20), because it spawns an ephemeral sidecar holding
+    the caller's decrypted credentials: it is charged to the SAME per-user MCP
+    budget as the proxy/test/discover routes (over budget = skip + log; the
+    connect already succeeded), and concurrent captures of one (user, template,
+    credentials) collapse onto the in-flight one.
     """
     db = SessionLocal()
+    dedup: str | None = None
     try:
         user = db.query(User).filter(User.id == user_id).first()
         template = db.query(MCPTemplate).filter(MCPTemplate.id == template_id).first()
@@ -859,6 +923,30 @@ async def auto_discover_after_register(user_id: int, template_id: str,
         cfg_row = _instance_row_for_write(db, user, template_id, instance_key)
         if not cfg_row or not cfg_row.is_active:
             return
+        # Dedup identity: the bridge key (user + template + exact credentials)
+        # for a readable blob; a row whose blob no longer decrypts dedups per
+        # row instead (its capture is going to fail on the decrypt anyway).
+        try:
+            dedup = mcp_bridge.key_for(user_id, template_id, decrypt_credentials(cfg_row.credentials_json))
+        except Exception:
+            dedup = f"row:{cfg_row.id}"
+        if dedup in _AUTO_CAPTURE_INFLIGHT:
+            logger.info(
+                f"mcp: auto-discovery after register SKIPPED (an identical capture is already "
+                f"in flight) for '{template_id}' (user id={user_id}, "
+                f"instance={instance_key or 'primary'})"
+            )
+            return
+        # F20 budget: charge BEFORE spawning anything.
+        try:
+            rate_limit.mcp_tool_call_limiter.hit(user_id)
+        except rate_limit.McpRateLimited:
+            logger.info(
+                f"mcp: auto-discovery after register SKIPPED (per-user MCP budget exceeded) "
+                f"for '{template_id}' (user id={user_id}, instance={instance_key or 'primary'})"
+            )
+            return
+        _AUTO_CAPTURE_INFLIGHT.add(dedup)
         try:
             await capture_tools_for_config(db, user, template, cfg_row)
         except Exception as exc:
@@ -866,6 +954,8 @@ async def auto_discover_after_register(user_id: int, template_id: str,
                 f"mcp: auto-discovery after register failed for '{template_id}' "
                 f"(user id={user_id}, instance={instance_key or 'primary'}): {exc.__class__.__name__}"
             )
+        finally:
+            _AUTO_CAPTURE_INFLIGHT.discard(dedup)
     except Exception:
         logger.exception("mcp: auto-discovery background task crashed")
     finally:
@@ -1042,6 +1132,9 @@ def register_mcp_config(
     # F18: best-effort per-connection auto-discovery, post-commit. The connect
     # already succeeded - the capture runs as a background task and a failure
     # is logged + marked on the row (discovery_failed), never surfaced here.
+    # F20: the task charges the per-user MCP budget and dedups concurrent
+    # captures of the same (user, template, credentials), so a register loop
+    # cannot spawn N sidecars.
     if _auto_discover_eligible(template):
         background_tasks.add_task(
             auto_discover_after_register, current_user.id, template.id, cfg.instance_key
@@ -1222,6 +1315,7 @@ def _oauth_page(message: str, status: int = 200) -> HTMLResponse:
 def mcp_oauth_authorize(
     template_id: str,
     request: Request,
+    instance: str | None = Query(None, description="Instance key (absent = the primary instance)."),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -1229,6 +1323,10 @@ def mcp_oauth_authorize(
 
     The browser opens that URL (authorization code + PKCE); after the user
     logs in, the provider bounces to GET /api/mcp/oauth/callback.
+
+    ``?instance=`` (F19) scopes the login to ONE instance: the key rides the
+    signed state, so the public callback stores the token blob on THAT row
+    instead of an arbitrary one. Omit it for the primary instance.
     """
     template = db.query(MCPTemplate).filter(MCPTemplate.id == template_id).first()
     if not template or not template.approved_by_admin or not template.enabled_global:
@@ -1242,7 +1340,8 @@ def mcp_oauth_authorize(
             detail="OAuth login not fully configured yet (provider client_id missing).",
         )
     try:
-        url = mcp_oauth.build_authorize_url(template, current_user.id, mcp_oauth.oauth_base_url())
+        url = mcp_oauth.build_authorize_url(template, current_user.id, mcp_oauth.oauth_base_url(),
+                                            _query_instance(instance))
     except mcp_oauth.OAuthError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     return {"url": url}
@@ -1375,13 +1474,25 @@ async def mcp_oauth_callback(
             mcp_oauth.exchange_code, cfg, code, payload["cv"], redirect_uri)
     except mcp_oauth.OAuthError as exc:
         return _oauth_page(f"<b>Login failed.</b><br>{html.escape(str(exc))}", status=400)
+    # F19: the target instance rode the signed state (the callback is public and
+    # carries no session), so the token blob lands on THAT instance's row.
+    instance_key = _query_instance(str(payload.get("ik") or "")) or None
     try:
         await asyncio.to_thread(
-            mcp_oauth.store_tokens, user.id, template, mcp_oauth.tokens_to_creds(tokens))
+            mcp_oauth.store_tokens, user.id, template, mcp_oauth.tokens_to_creds(tokens),
+            instance_key)
     except ValueError:
         return _oauth_page(
             "<b>Login completed, but token storage is not configured on the server.</b>",
             status=400)
+    except IntegrityError:
+        # Two login tabs for the same instance finished together: the second
+        # insert hit the partial unique index. A clean conflict page, never a
+        # 500 - the first callback's row is the live one.
+        return _oauth_page(
+            "<b>That connection was already completed in another tab.</b>"
+            "<br>Go back to Eepy and refresh the server list.",
+            status=409)
     label = html.escape(str(cfg.get("auth_label") or template.name))
     return _oauth_page(f"<b>Connected to {label}.</b><br>You can close this tab and go back to Eepy.")
 
@@ -1406,7 +1517,7 @@ async def test_mcp_connection(
     per-instance "Error" state.
     """
     template, creds, current_user, _cfg_row = context
-    result = await _connection_test(template, creds, current_user, db)
+    result = await _connection_test(template, creds, current_user, db, _query_instance(instance))
     await asyncio.to_thread(_record_test_outcome, db, current_user, template.id, instance, result)
     return result
 
@@ -1432,7 +1543,8 @@ def _record_test_outcome(db: Session, user: User, template_id: str,
 
 
 async def _connection_test(template: MCPTemplate, creds: dict[str, str],
-                           current_user: User, db: Session) -> dict[str, Any]:
+                           current_user: User, db: Session,
+                           instance_key: str | None = None) -> dict[str, Any]:
     """Validate stored credentials against the external API (read-only call).
 
     mcp-server runtime: run the template's `test_tool` (a read-only tool from
@@ -1445,7 +1557,7 @@ async def _connection_test(template: MCPTemplate, creds: dict[str, str],
         rctx = template.runtime_config or {}
         test_spec = rctx.get("test_tool") or {}
 
-        fresh = await mcp_oauth.ensure_fresh_token(current_user, template, creds)
+        fresh = await mcp_oauth.ensure_fresh_token(current_user, template, creds, instance_key)
         if fresh is not None:
             creds = fresh
         test_name = test_spec.get("name")
@@ -1556,6 +1668,53 @@ def _mark_capture_failed(db: Session, cfg_row: UserMCPConfig) -> None:
         db.rollback()
 
 
+def _decrypt_for_capture(cfg_row: UserMCPConfig, template: MCPTemplate,
+                         user: User) -> dict[str, str]:
+    """Decrypt the row's credentials for a capture, or raise the user-safe 409.
+
+    SYNC on purpose (F26a): Fernet is blocking work, so the async capture
+    calls this through asyncio.to_thread. An undecryptable blob is an explicit,
+    actionable 409 (the server encryption key changed) and is logged without
+    any credential value.
+    """
+    try:
+        return decrypt_credentials(cfg_row.credentials_json)  # memory-only
+    except InvalidToken as exc:
+        logger.warning(
+            f"mcp: {user.username} discovery aborted - stored {template.id} credentials "
+            "could not be decrypted (InvalidToken) - the server encryption key "
+            "(MCP_ENCRYPTION_KEY/SECRET_KEY) likely changed since they were saved."
+        )
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Your saved {template.id} credentials can no longer be decrypted (the server's "
+                f"encryption key changed). Re-enter them via dashboard → MCP Servers, then run "
+                f"discovery again."
+            ),
+        ) from exc
+    except Exception as exc:
+        logger.warning(
+            f"mcp: {user.username} discovery aborted - stored {template.id} credentials "
+            f"unreadable ({exc.__class__.__name__}). Re-connect first."
+        )
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Your saved {template.id} credentials are unreadable. Re-enter them via "
+                f"dashboard → MCP Servers, then run discovery again."
+            ),
+        ) from exc
+
+
+def _previous_capture(cfg_row: UserMCPConfig, template: MCPTemplate,
+                      per_row: bool) -> list[dict] | None:
+    """The capture a new capture is diffed against (the row's own, or the
+    template's official one). SYNC on purpose: called through asyncio.to_thread
+    so the JSON-column parse stays off the event loop (F26a)."""
+    return _parse_row_capture(cfg_row.discovered_tools_json) if per_row else template.discovered_tools
+
+
 async def capture_tools_for_config(db: Session, user: User, template: MCPTemplate,
                                    cfg_row: UserMCPConfig, per_row: bool = True) -> dict[str, Any]:
     """ONE tools/list capture shared by BOTH discovery entry points.
@@ -1575,47 +1734,24 @@ async def capture_tools_for_config(db: Session, user: User, template: MCPTemplat
     Returns {tool_count, added, removed, changed} counts against the previous
     capture plus the tool names, and clears the instance's recorded error.
     """
+    # F26a: EVERYTHING synchronous in here is off the event loop - the Fernet
+    # decrypt, the previous-capture parse and the diff fingerprinting (one
+    # json.dumps per tool in the intersection; eBay-class captures carry
+    # hundreds of tools). Only the awaits below yield.
     try:
-        credentials = decrypt_credentials(cfg_row.credentials_json)  # memory-only
-    except InvalidToken as exc:
-        logger.warning(
-            f"mcp: {user.username} discovery aborted - stored {template.id} credentials "
-            "could not be decrypted (InvalidToken) - the server encryption key "
-            "(MCP_ENCRYPTION_KEY/SECRET_KEY) likely changed since they were saved."
-        )
+        credentials = await asyncio.to_thread(_decrypt_for_capture, cfg_row, template, user)
+    except HTTPException:
         await asyncio.to_thread(_mark_capture_failed, db, cfg_row)
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"Your saved {template.id} credentials can no longer be decrypted (the server's "
-                f"encryption key changed). Re-enter them via dashboard → MCP Servers, then run "
-                f"discovery again."
-            ),
-        ) from exc
-    except Exception as exc:
-        logger.warning(
-            f"mcp: {user.username} discovery aborted - stored {template.id} credentials "
-            f"unreadable ({exc.__class__.__name__}). Re-connect first."
-        )
-        await asyncio.to_thread(_mark_capture_failed, db, cfg_row)
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"Your saved {template.id} credentials are unreadable. Re-enter them via "
-                f"dashboard → MCP Servers, then run discovery again."
-            ),
-        ) from exc
+        raise
 
-    previous = (
-        _parse_row_capture(cfg_row.discovered_tools_json) if per_row else template.discovered_tools
-    )
+    previous = await asyncio.to_thread(_previous_capture, cfg_row, template, per_row)
     try:
         tools = await mcp_bridge.discover_tools_for_template(db, user, template, credentials)
     except Exception:
         if per_row:
             await asyncio.to_thread(_mark_capture_failed, db, cfg_row)
         raise
-    diff = _tools_diff(previous, tools)
+    diff = await asyncio.to_thread(_tools_diff, previous, tools)
     if per_row:
         cfg_row.discovered_tools_json = tools
         cfg_row.tools_captured_at = datetime.now(UTC)
@@ -1964,7 +2100,8 @@ async def _proxy_mcp_server(db: Session, template: MCPTemplate, user: User,
         raise HTTPException(status_code=404, detail=f"Unknown tool '{tool_name}'.",
                             headers={"X-Allowed-Tools": ", ".join(sorted(known))})
 
-    fresh = await mcp_oauth.ensure_fresh_token(user, template, creds)
+    fresh = await mcp_oauth.ensure_fresh_token(
+        user, template, creds, cfg_row.instance_key if cfg_row is not None else None)
     if fresh is not None:
         creds = fresh
     try:

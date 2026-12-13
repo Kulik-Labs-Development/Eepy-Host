@@ -580,32 +580,53 @@ docker container in production), short-lived and idle-reaped.
   its OWN tools/list capture (`UserMCPConfig.discovered_tools_json` +
   `tools_captured_at` + `discovery_failed`). The USER discover route
   (`POST /config/{tpl}/discover` — rate-limited on the same per-user budget as
-  the proxy/test, and its DB commits run off the event loop) and the
-  best-effort AUTO-capture that a successful register fires as a post-commit
-  background task (sidecar-backed mcp-server templates only; connect succeeds
-  regardless of the capture outcome) write the ROW's capture; the superuser
-  route keeps writing the template row (the official capture). The EFFECTIVE
+  the proxy/test, and its DB work runs off the event loop: the Fernet decrypt,
+  the previous-capture parse and the diff fingerprinting are `to_thread`-ed,
+  because re-capturing a 299-tool template is 299 `json.dumps` of fingerprint)
+  and the best-effort AUTO-capture that a successful register fires as a
+  post-commit background task (sidecar-backed mcp-server templates only;
+  connect succeeds regardless of the capture outcome) write the ROW's capture;
+  the superuser route keeps writing the template row (the official capture —
+  and only a FALLBACK: see the runbook's step 2 for the propagation model and
+  the `?refresh_rows=true` lever that pushes a new official capture to the
+  connections that already froze their own). The EFFECTIVE
   schema for the proxy tool check, the OpenAPI spec entries and the native MCP
   tools/list is the row's capture when present, else the template row — one
   user's narrower capture never 404s another user's tools. The dashboard card
-  renders a captured/stale/failed badge from the row's capture state, and
-  manual Discover stays the debug re-capture (hidden on hosted/native cards —
-  the route 400s for them). Discovery spawns an EPHEMERAL probe sidecar keyed
+  renders a captured/stale/failed badge from the row's capture state AND the
+  EFFECTIVE tool count (`effective_tool_count` / `captured_tool_count` on
+  `GET /config/list`): the number on the card is the number the caller can
+  actually call, with the official count as a delta hint when the row's capture
+  is narrower than the template's (there is deliberately NO shrink refusal — a
+  legitimately shrunk upstream still sticks). Manual Discover stays the debug
+  re-capture (hidden on hosted/native cards — the route 400s for them).
+  Discovery spawns an EPHEMERAL probe sidecar keyed
   per CALLING user (`key_for(user.id, ...)`) and its user-facing 502s stay
-  generic — the sidecar log tail stays in the backend logger. Tests:
-  `backend/tests/test_mcp_multi_instance.py`.
+  generic — the sidecar log tail stays in the backend logger. The register
+  auto-capture is BOUNDED on both axes (it spawns a sidecar holding the
+  caller's decrypted creds): it is charged to the SAME per-user MCP budget as
+  the proxy/test/discover routes (over budget = skip + log; the connect is
+  unaffected) and concurrent captures of one (user, template, credentials)
+  collapse onto an in-flight set (`_AUTO_CAPTURE_INFLIGHT`, node-local like the
+  sidecars themselves), so a `POST /config/register` loop cannot spawn N
+  sidecars of one image. Tests: `backend/tests/test_mcp_multi_instance.py`.
 - **My MCP Servers tab (frontend):** `MCPServersPanel` mode="mine" delegates to
   `src/components/MyMcpServersSections.tsx` — configs grouped per template into
   a section per integration (header + "N instances" chip when a template has 2+
   active rows), one card per instance (status pill from `GET /config/status`,
-  tool count, hosted marker — shown ONLY for runtime_config.url templates,
+  the EFFECTIVE tool count with the official-count delta hint, hosted marker —
+  shown ONLY for runtime_config.url templates,
   captured/stale/failed tool-capture badge, proxy URL + copy, live test,
   per-card Discover, edit wizard in instance mode, disconnect) and a stats
   block that is COLLAPSED BY DEFAULT, fed by `GET /config/{template}/usage`
   (stub nulls until the metering build). Every section carries a "New instance"
   button (single-row sections included — that is how a second row is born):
   it opens the wizard in instance-CREATE mode (editable instance key, client-
-  validated against the server's alphabet; EDIT keeps the key read-only). The
+  validated against the server's alphabet; EDIT keeps the key read-only) — and
+  for an OAuth template that CREATE mode still collects the key + label even
+  when the template has NO schema fields (the login button alone would have
+  silently re-logged the primary), then starts a login scoped to the new key
+  (`?instance=` on the authorize route). The
   Discover button is hidden on hosted/native/un-approved cards (the route
   400s/404s for them) and the edit pencil is disabled (with a title) when the
   template is no longer in templates/list — no dead modals. Per-instance
@@ -800,8 +821,8 @@ All under `/api/mcp` (router prefix in `api/mcp_endpoints.py`):
 | `DELETE /api/mcp/api-keys/{key_id}` | Revoke a key (soft — the entry stays listed). `?hard=true` physically deletes the row (the UI "remove entry" action for revoked keys) | USER (owner) |
 | `POST /api/mcp/api-keys/{key_id}/reveal` | Re-view a key's plaintext after re-entering the account password (body `{"password": ...}`) — decrypts the Fernet copy stored at creation; 401 wrong password, 410 legacy key without a stored copy | USER |
 | `GET /api/mcp/templates/list` | Approved+enabled templates with config schemas + `repo_url` (upstream repo, author credit / code-audit link) | USER |
-| `POST /api/mcp/config/register` | Save credentials for a template (encrypted on write). Optional `instance_key` (+ `name_display`/`display_name`) — the upsert target is (owner, template, instance), so several instances of one template coexist; no key = the primary row. Edit saves MERGE over the stored creds (blank/absent keys keep the stored values); a duplicate register races to a 409 (partial unique indexes); a successful register fires a best-effort post-commit auto-discovery (never fails the register) | USER |
-| `GET /api/mcp/config/list` | User's active configs, one row per INSTANCE (`instance_key`, `name_display`, `last_error`, `discovery_state` capture badge; no plaintext creds) | USER |
+| `POST /api/mcp/config/register` | Save credentials for a template (encrypted on write). Optional `instance_key` (+ `name_display`/`display_name`) — the upsert target is (owner, template, instance), so several instances of one template coexist; no key = the primary row. Edit saves MERGE over the stored creds (a BLANK received value keeps the stored one for ANY key — see "Edit-merge semantics" under Critical Developer Nuances); a duplicate register races to a 409 (partial unique indexes); a successful register fires a best-effort post-commit auto-discovery (never fails the register; budgeted + deduped) | USER |
+| `GET /api/mcp/config/list` | User's active configs, one row per INSTANCE (`instance_key`, `name_display`, `last_error`, `discovery_state` capture badge, `effective_tool_count` / `captured_tool_count` — the tool count the card must render; no plaintext creds) | USER |
 | `GET /api/mcp/config/status` | Per active config row → `{id, state}` where state is `connected` (a live sidecar for its (user, template, creds) key on this node, or a hosted template), `idle` (active, no live sidecar) or `error` (`last_error` set) | USER |
 | `DELETE /api/mcp/config/{template_id}?instance=` | Remove ONE instance's config + stored creds. Sidecars are torn down only when no active row for the (user, template) pair remains (shared bridge key) | USER (owner) |
 | `GET /api/mcp/config/{template_id}/mcp-url?instance=` | Instance-scoped proxy URL (`/inst/{key}` segment for keyed instances) | USER |
@@ -812,7 +833,7 @@ All under `/api/mcp` (router prefix in `api/mcp_endpoints.py`):
 | `POST /api/mcp/mcp` | The native MCP endpoint (AI Platform connector): streamable-HTTP JSON-RPC (`initialize`, `tools/list`, `tools/call`) served by `api/mcp_stream.py` — per-user tool list, proxy-equivalent calls, `eepy__status` built-in. NOT a FastAPI route (ASGI middleware + SDK session manager); see "Native MCP endpoint" below | USER / Tool Key |
 | `GET /api/mcp/asset/{token}` | Signed asset download proxy (`api/signed_files.py`): verifies an HMAC-SHA256 token (900s TTL) and streams the owner's asset upstream — the generic `{url,size,filename}` download primitive (Immich first consumer); 410 on tampered/expired token | public (token in path) |
 | `GET /superuser/mcp/templates` | Discovery state for every approved template (`tool_count`, `tools_discovered_at`) — backs the superuser Tool Discovery panel; `tool_count=0` means the OpenAPI spec serves untyped name-only tools for it | SUPERUSER |
-| `POST /superuser/mcp/templates/{template_id}/discover` | Run `tools/list` against the template's sidecar (superuser's own creds) and store the tool schemas | SUPERUSER |
+| `POST /superuser/mcp/templates/{template_id}/discover` | Run `tools/list` against the template's sidecar (the superuser's OWN PRIMARY connection) and store the tool schemas on the TEMPLATE row — the official capture, which is the FALLBACK for connections with no per-connection capture. `?refresh_rows=true` also clears every row's per-connection capture for the template afterwards (they fall back to it; `rows_refreshed` reports the count). See the runbook's step 2 for the propagation model | SUPERUSER |
 | `PATCH /superuser/mcp/templates/{template_id}/runtime` | Register/update a template's sidecar spec (`runtime`, `runtime_config`, approval flags) | SUPERUSER |
 | `GET /api/mcp/openapi.json` | Unified OpenAPI spec of ALL connected tools (Open WebUI import). Paths are `/proxy/{template_id}/{tool_name}` and `servers[0].url` is the base URL `.../api/mcp` — because Open WebUI appends spec paths to the PASTED base URL and ignores `servers[].url`, both compositions must yield the same route. A caller's ADDITIONAL template instances are published at `/proxy/{template_id}/inst/{instance_key}/{tool_name}` with the `{template}__{key}__{tool}` operation id — path segments, never query params, and only for the CALLER (a session JWT or Tool API Key presented on the fetch); an anonymous fetch keeps the primary-only document, so the public spec never publishes another user's instance labels. Served `Cache-Control: no-store` (the body is per-caller on a public route). Also served at `/api/mcp/openapi.json/openapi.json` because Open WebUI auto-appends `/openapi.json` to the pasted URL (users paste the base URL `.../api/mcp`) | public |
 
@@ -1240,6 +1261,16 @@ tool-server connector, with the identical one-key contract.
   spawn-after-kill window; `acquire_instance` refuses dead keys (clean
   BridgeError -> 502 "re-connect"). Re-registering the SAME credentials
   (`clear_dead`) revives the key.
+   - **The dead-key marker is NODE-LOCAL (one process), like sidecar spawning
+   itself:** `_DEAD_KEYS` is a module-level set in the backend process that
+   took the delete. Another replica on the same host never sees it (and a
+   backend restart drops it), so the teardown guarantee above holds on ONE
+   process — NOT across the multi-replica-on-one-host topology described under
+   "Instance backends". Worst case on another replica (or after a restart): a
+   sidecar spawns once from the deleted credentials and the idle reaper takes
+   it. Persisting the retirement (the `mcp_sidecars` row already keys on it) is
+   a FUTURE item, not implemented — do not read the multi-replica claim as
+   covering this.
 
 **Security note (sidecars run third-party code):** the `approved_by_admin` /
 `enabled_global` gate is the moderation layer. Containment in place today:
@@ -1416,6 +1447,34 @@ proxies each `tools/call` to `POST /api/mcp/proxy/{template}/{tool}`):
     Config (see `test_http_sidecar_headers_reach_the_upstream_server`).
 
 7. **Supergateway's `--stdio` command must arrive as ONE argv word.** The CLI reads exactly the next token after `--stdio` (yargs), so a multi-word command must be a single argv element: exec-form `CMD ["supergateway", "--stdio", "node dist/index.js", ...]` (the Dockerfile.clarity pattern), or quoted in a shell-form entrypoint: `exec supergateway --stdio "node index.js" ...`. Unquoted in `sh -c` (a 12-02 sidecar entrypoint bug), sh word-splits and supergateway spawns a bare `node` REPL that evaluates the JSON-RPC as a syntax error on its swallowed stderr and never answers → 60s bridge handshake timeout with ZERO container-log evidence. Verified 12-02 by in-container A/B (two words = 13-byte keepalive + silence; one word = full initialize round trip).
+
+8. **Edit-merge semantics: a blank field means "keep", for ANY key — and a
+   credential field CANNOT be cleared from the edit UI.** `POST
+   /api/mcp/config/register` starts the new blob from the STORED credentials
+   and overwrites it with every NON-BLANK received value (`mcp_endpoints.py`,
+   the edit-save merge). That applies to EVERY key in the payload, not only
+   password fields or the OAuth `client_id` field, which is what makes an edit
+   save safe for out-of-schema keys and OAuth token blobs. The consequence is
+   deliberate and load-bearing: the wizard cannot prefill secrets, so a blank
+   field is the only way to say "leave this alone" — and the same blank cannot
+   mean "delete this value". So an optional credential (`B2_MASTER_KEY`, a
+   region/endpoint override, a stale `tool_names`-era key) can be REPLACED but
+   never CLEARED through the dashboard: to clear one, DELETE the instance and
+   reconnect with the field empty (a fresh row has nothing to merge over).
+   Do not "fix" this by treating blank as delete — that would wipe every
+   secret the wizard could not prefill on the first save of an edit.
+
+9. **OAuth logins are INSTANCE-SCOPED end to end.** The callback
+   (`GET /api/mcp/oauth/callback`) is a PUBLIC browser redirect with no
+   session, so the target instance rides the signed state JWT (`ik`, added by
+   `build_authorize_url(..., instance_key=...)`; the authorize route takes
+   `?instance=`). `store_tokens` resolves the target row with the shared
+   resolver (`_instance_row_for_owner`: the keyed row for a named instance, the
+   UNKEYED primary otherwise) and `ensure_fresh_token` re-reads and re-writes
+   the same row, so a "New instance" OAuth login can never repoint an existing
+   connection at the new account's tokens. A state signed before the `ik` field
+   existed reads as the primary. Two tabs completing at once hit the partial
+   unique index and render a clean 409 page (never a 500).
 
 ## Code Style Guidelines
 

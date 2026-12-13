@@ -540,3 +540,122 @@ def test_oauth_authorize_route(client, auth_user, oauth_env):
     assert CLIENT_ID in url
     assert "state=" in url
     assert url.startswith("https://auth.fake-oauth.example/authorize?")
+
+# ---------------------------------------------------------------------------
+# 12. F19: the OAuth login is INSTANCE-SCOPED. The callback is a public browser
+#     redirect with no session, so the target instance rides the signed state;
+#     the token blob lands on THAT row and a concurrent double callback is a
+#     clean conflict page, never a 500.
+# ---------------------------------------------------------------------------
+def _rows_by_instance(tid: str, username: str) -> dict:
+    """{instance_key or None: credentials_json} for every row the user holds."""
+    from database import SessionLocal, User
+    from models.mcp_models import UserMCPConfig
+
+    db = SessionLocal()
+    try:
+        user = db.query(User).filter(User.username == username).first()
+        rows = (db.query(UserMCPConfig)
+                .filter(UserMCPConfig.owner_id == user.id,
+                        UserMCPConfig.template_name == tid)
+                .all())
+        return {(r.instance_key or None): r.credentials_json for r in rows}
+    finally:
+        db.close()
+
+
+def _delete_instance(tid: str, username: str, instance_key: str | None) -> None:
+    from sqlalchemy import or_
+
+    from database import SessionLocal, User
+    from models.mcp_models import UserMCPConfig
+
+    db = SessionLocal()
+    try:
+        user = db.query(User).filter(User.username == username).first()
+        cond = (UserMCPConfig.instance_key == instance_key if instance_key
+                else or_(UserMCPConfig.instance_key.is_(None), UserMCPConfig.instance_key == ""))
+        row = (db.query(UserMCPConfig)
+               .filter(UserMCPConfig.owner_id == user.id,
+                       UserMCPConfig.template_name == tid, cond)
+               .first())
+        if row:
+            db.delete(row)
+            db.commit()
+    finally:
+        db.close()
+
+
+def test_oauth_state_carries_the_instance_and_the_callback_writes_that_row(
+        client, auth_user, oauth_env):
+    """F19: connect the primary, then 'New instance' -> the wizard registers
+    the keyed row and starts a SCOPED login; the callback writes THAT row and
+    leaves the existing connection pointed at its own account."""
+    from utils.crypto import decrypt_credentials
+
+    _clear_config(TEMPLATE_ID, auth_user["username"])
+    _delete_instance(TEMPLATE_ID, auth_user["username"], "work")
+    # The personal (primary) connection already exists.
+    _seed_tokens(TEMPLATE_ID, auth_user["username"], {"access_token": "tok-personal"})
+    h = {"Authorization": f"Bearer {auth_user['token']}"}
+
+    # The authorize route scopes the login: ?instance=work rides the state.
+    r = client.post(f"/api/mcp/config/{TEMPLATE_ID}/oauth/authorize?instance=work", headers=h)
+    assert r.status_code == 200, r.text
+    state = parse_qs(urlparse(r.json()["url"]).query)["state"][0]
+    assert mcp_oauth.decode_state(state)["ik"] == "work"
+
+    # The provider bounces back to the public callback.
+    cb = client.get(f"/api/mcp/oauth/callback?code={GOOD_CODE}&state={state}")
+    assert cb.status_code == 200, cb.text
+    assert "Connected" in cb.text
+
+    rows = _rows_by_instance(TEMPLATE_ID, auth_user["username"])
+    assert set(rows) == {None, "work"}, rows
+    # The existing connection still points at the PERSONAL account ...
+    assert decrypt_credentials(rows[None])["access_token"] == "tok-personal"
+    # ... and the new instance holds the work account's tokens.
+    assert decrypt_credentials(rows["work"])["access_token"] == "tok-1"
+    assert decrypt_credentials(rows["work"])["refresh_token"] == "rtok-1"
+
+    # An UNSCOPED login still writes the primary (the pre-F19 shape).
+    r = client.post(f"/api/mcp/config/{TEMPLATE_ID}/oauth/authorize", headers=h)
+    state = parse_qs(urlparse(r.json()["url"]).query)["state"][0]
+    assert mcp_oauth.decode_state(state)["ik"] == ""
+    cb = client.get(f"/api/mcp/oauth/callback?code={GOOD_CODE}&state={state}")
+    assert cb.status_code == 200, cb.text
+    rows = _rows_by_instance(TEMPLATE_ID, auth_user["username"])
+    assert decrypt_credentials(rows[None])["access_token"] == "tok-1"
+    assert decrypt_credentials(rows["work"])["access_token"] == "tok-1"  # untouched by this login
+
+    # Clean up the keyed row so the refresh-lifecycle helpers (which read the
+    # primary) see exactly one row.
+    _delete_instance(TEMPLATE_ID, auth_user["username"], "work")
+    _clear_config(TEMPLATE_ID, auth_user["username"])
+
+
+def test_concurrent_double_callback_is_a_clean_conflict_not_a_500(client, auth_user, oauth_env):
+    """F19: two login tabs for one instance both take the INSERT branch; the
+    second insert hits the partial unique index and the callback renders a
+    clean conflict page instead of an unhandled IntegrityError (a 500)."""
+    from unittest import mock
+
+    _clear_config(TEMPLATE_ID, auth_user["username"])
+    _delete_instance(TEMPLATE_ID, auth_user["username"], "duo")
+
+    template = _load_template(TEMPLATE_ID)
+    user = _load_user(auth_user["username"])
+    url = mcp_oauth.build_authorize_url(template, user.id, "http://testserver", "duo")
+    state = parse_qs(urlparse(url).query)["state"][0]
+
+    # Both callbacks resolve NO row (the race): the second one inserts onto a
+    # row the first one just created.
+    with mock.patch("api.mcp_endpoints._instance_row_for_owner", return_value=None):
+        first = client.get(f"/api/mcp/oauth/callback?code={GOOD_CODE}&state={state}")
+        second = client.get(f"/api/mcp/oauth/callback?code={GOOD_CODE}&state={state}")
+
+    assert first.status_code == 200, first.text
+    assert second.status_code == 409, second.text
+    assert "already completed" in second.text
+
+    _delete_instance(TEMPLATE_ID, auth_user["username"], "duo")

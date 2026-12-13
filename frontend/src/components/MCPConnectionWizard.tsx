@@ -194,11 +194,22 @@ export default function MCPConnectionWizard({ templateId, templateName, schema, 
     });
   };
 
+  // The instance this wizard writes: create mode's editable key, edit mode's
+  // locked key, undefined for the plain library connect flow (the primary).
+  const targetInstanceKey = createMode ? newInstanceKey.trim().toLowerCase() : instanceKey;
+  const instanceScoped = instanceMode || createMode;
+
+  // F19: the OAuth login is INSTANCE-SCOPED. The provider redirect carries no
+  // session, so the instance key rides the signed state (?instance= on the
+  // authorize route) and the callback writes THAT row - otherwise a "New
+  // instance" login would repoint the existing connection at the new account.
   const startOAuth = async () => {
     setLoading(true);
     setError('');
     try {
-      const res = await authedFetch(`/api/mcp/config/${templateId}/oauth/authorize`, { method: 'POST' });
+      const scoped = targetInstanceKey ? `?instance=${encodeURIComponent(targetInstanceKey)}` : '';
+      const res = await authedFetch(`/api/mcp/config/${templateId}/oauth/authorize${scoped}`,
+        { method: 'POST' });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(data.detail || `Backend returned ${res.status}`);
@@ -223,8 +234,9 @@ export default function MCPConnectionWizard({ templateId, templateName, schema, 
       }
       const rows: { id: number; template_name?: string; instance_key?: string | null }[] =
         Array.isArray(data) ? data : data.configs || [];
-      const row = instanceMode
-        ? rows.find((c) => c.template_name === templateId && (c.instance_key || null) === (instanceKey || null))
+      const row = instanceScoped
+        ? rows.find((c) => c.template_name === templateId
+          && (c.instance_key || null) === (targetInstanceKey || null))
         : rows.find((c) => c.template_name === templateId);
       if (!row) {
         throw new Error('Connection not found — finish the login in the opened tab, then try again.');
@@ -273,10 +285,10 @@ export default function MCPConnectionWizard({ templateId, templateName, schema, 
           // Instance mode upserts THAT instance's row (blank label keeps the
           // stored one); create mode registers the NEW keyed instance; the
           // plain connect flow labels the new primary row.
-          display_name: instanceMode || createMode ? label.trim() || undefined : `${templateName} connection`,
-          ...(instanceMode || createMode
+          display_name: instanceScoped ? label.trim() || undefined : `${templateName} connection`,
+          ...(instanceScoped
             ? {
-                instance_key: createMode ? newInstanceKey.trim().toLowerCase() : (instanceKey || ''),
+                instance_key: createMode ? targetInstanceKey : (instanceKey || ''),
                 name_display: label.trim() || undefined,
               }
             : {}),
@@ -330,10 +342,16 @@ export default function MCPConnectionWizard({ templateId, templateName, schema, 
             <p className="text-xs text-ink-dim font-body leading-relaxed">
               {hasFields
                 ? `Enter your tenant details below, then you'll be redirected to log in with ${templateName}.`
-                : `You'll be redirected to log in with ${templateName}. No API key to enter.`}{' '}
+                : createMode
+                  ? `Name the new instance below, then you'll be redirected to log in with ${templateName}. Its tokens are stored against THAT instance.`
+                  : `You'll be redirected to log in with ${templateName}. No API key to enter.`}{' '}
               Your tokens are stored encrypted and refresh automatically.
             </p>
-            {hasFields && !oauthDone && (
+            {/* F19: the form is gated on hasFields OR createMode - a
+                no-schema OAuth template still has to collect the NEW instance
+                key + label, otherwise "New instance" silently re-logged the
+                primary and did nothing. */}
+            {(hasFields || createMode) && !oauthDone && (
               <form id="mcp-cred-form" onSubmit={handleSubmit} className="space-y-4">
                 {renderInstanceFields()}
                 {renderFields()}
@@ -341,7 +359,8 @@ export default function MCPConnectionWizard({ templateId, templateName, schema, 
                   {loading ? (
                     <><Loader2 size={16} className="animate-spin" /> Saving &amp; opening login...</>
                   ) : (
-                    <><ShieldCheck size={16} /> Save &amp; open {templateName} login</>
+                    <><ShieldCheck size={16} />{' '}
+                    {createMode ? 'Create instance & open login' : `Save & open ${templateName} login`}</>
                   )}
                 </button>
               </form>
@@ -360,7 +379,7 @@ export default function MCPConnectionWizard({ templateId, templateName, schema, 
                 )}
               </button>
             ) : (
-              !hasFields && (
+              !hasFields && !createMode && (
                 <button type="button" onClick={startOAuth} disabled={loading} className="btn btn-blush w-full py-3">
                   {loading ? (
                     <><Loader2 size={16} className="animate-spin" /> Opening login...</>

@@ -51,6 +51,12 @@ export interface MyConfig {
   last_error: string | null;
   /** Per-connection tool-capture badge (F18): captured / stale / failed / null. */
   discovery_state?: string | null;
+  /** F21: the tools THIS connection can actually serve - the row's own capture
+   *  when it has one, else the template's official capture. */
+  effective_tool_count?: number | null;
+  /** F21: the size of the row's OWN capture, null when it has none (the
+   *  template's official capture is in force, so both numbers agree). */
+  captured_tool_count?: number | null;
   is_active: boolean;
   last_used_at: string | null;
 }
@@ -434,7 +440,15 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
     const state = statuses[cfg.id] || (cfg.last_error ? 'error' : 'idle');
     const style = STATE_STYLE[state] || STATE_STYLE.idle;
     const result = results[cfg.id];
-    const toolCount = template?.tool_count ?? 0;
+    // F21: the number on the card is the number the caller can ACTUALLY call -
+    // the row's own capture when it has one, else the template's official
+    // capture. When the row's capture is narrower than the official one the
+    // chip carries the official count as a delta hint: the tools missing from
+    // this connection's capture 404 at the proxy.
+    const officialCount = template?.tool_count ?? 0;
+    const toolCount = cfg.effective_tool_count ?? officialCount;
+    const capturedCount = cfg.captured_tool_count ?? null;
+    const narrower = capturedCount !== null && capturedCount < officialCount;
     const stats = usage[cfg.id];
     const open = !!statsOpen[cfg.id];
     // F12: the edit pencil is disabled (with an explanatory title) when the
@@ -471,7 +485,16 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
                   <span className={`led ${style.led}`} />
                   {style.label}
                 </span>
-                <span className="chip chip-lilac">{toolCount} tools</span>
+                <span
+                  className="chip chip-lilac"
+                  title={
+                    narrower
+                      ? `This connection captured ${capturedCount} tools; the ${officialCount} tools the template advertises are its official capture. Calls to tools missing from your capture return 404 \u2014 run Discover Tools to refresh.`
+                      : 'The tools this connection can call (its captured schema, or the template\u2019s official capture).'
+                  }
+                >
+                  {toolCount} tools{narrower ? ` (${officialCount} official)` : ''}
+                </span>
                 {template?.hosted && <span className="chip">{'hosted \u00b7 no sidecar'}</span>}
                 {discovery && (
                   <span className={`chip ${discovery.chip}`} title={discovery.title}>

@@ -4,7 +4,7 @@ import os
 import time
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile, status
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -3884,6 +3884,13 @@ def list_mcp_template_discovery(
 @app.post("/superuser/mcp/templates/{template_id}/discover")
 async def discover_mcp_tools(
     template_id: str,
+    refresh_rows: bool = Query(
+        False,
+        description=(
+            "Also clear the PER-CONNECTION captures for this template so every "
+            "existing connection falls back to the new official capture (F22)."
+        ),
+    ),
     superuser: User = Depends(get_superuser),
     db: Session = Depends(get_db),
 ):
@@ -3899,6 +3906,15 @@ async def discover_mcp_tools(
     POST /api/mcp/config/{template_id}/discover route calls
     (api.mcp_endpoints.capture_tools_for_config) - one implementation, two
     entry points.
+
+    PROPAGATION (F22): what is stored here is the OFFICIAL capture - the
+    FALLBACK schema for connections whose own row carries no capture. A row
+    that captured its own tools/list keeps that capture, so this route alone
+    does not change what those connections can call. ``?refresh_rows=true`` is
+    the operator lever for that: after the new official capture is stored it
+    clears every row's per-connection capture for the template, so all of them
+    fall back to it (their next register / auto-capture re-freezes their own).
+    The response reports how many rows that cleared.
     """
     from api.mcp_endpoints import capture_tools_for_config
 
@@ -3908,13 +3924,25 @@ async def discover_mcp_tools(
     if template.runtime != "mcp-server":
         raise HTTPException(status_code=400, detail="Template does not use the mcp-server runtime.")
 
+    # The superuser's OWN config for the template: the UNKEYED (primary) row
+    # first, the same preference every other resolver uses.
+    #
+    # DIRECTION (read this before "fixing" it): the sort key is the BOOLEAN
+    # `instance_key IS NULL`, which is TRUE for the UNKEYED row and FALSE for a
+    # keyed one - and `ORDER BY <bool> DESC` puts TRUE first (PostgreSQL and
+    # SQLite agree). So DESC is what prefers the primary; ASC would put a keyed
+    # row FIRST and publish that instance's upstream schema as everyone's
+    # official default. Pinned by
+    # tests/test_mcp_multi_instance.py::test_superuser_official_capture_
+    # resolves_the_unkeyed_row (a backdated keyed row must still lose).
     cfg_row = (
         db.query(mcp_models.UserMCPConfig)
         .filter(mcp_models.UserMCPConfig.owner_id == superuser.id,
                 mcp_models.UserMCPConfig.template_name == template_id,
                 mcp_models.UserMCPConfig.is_active == True)  # noqa: E712
         .order_by(mcp_models.UserMCPConfig.instance_key.is_(None).desc(),
-                  mcp_models.UserMCPConfig.created_at.asc())
+                  mcp_models.UserMCPConfig.created_at.asc(),
+                  mcp_models.UserMCPConfig.id.asc())
         .first()
     )
     if not cfg_row:
@@ -3928,8 +3956,31 @@ async def discover_mcp_tools(
     # the official capture every user's spec falls back to - not the caller's
     # own config row (the user-facing discover route writes that one).
     result = await capture_tools_for_config(db, superuser, template, cfg_row, per_row=False)
+
+    # F22: the operator lever, AFTER the new official capture is stored (a
+    # failed capture must not invalidate anything).
+    cleared = 0
+    if refresh_rows:
+        cleared = (
+            db.query(mcp_models.UserMCPConfig)
+            .filter(mcp_models.UserMCPConfig.template_name == template_id)
+            .update(
+                {
+                    mcp_models.UserMCPConfig.discovered_tools_json: None,
+                    mcp_models.UserMCPConfig.tools_captured_at: None,
+                    mcp_models.UserMCPConfig.discovery_failed: None,
+                },
+                synchronize_session=False,
+            )
+        )
+        db.commit()
+        logger.info(
+            f"Superuser {superuser.username} refreshed per-connection captures for "
+            f"'{template_id}' ({cleared} row captures cleared -> official capture in force)"
+        )
     return {
         "template_id": template_id,
         "tool_count": result["tool_count"],
         "tools": result["tools"],
+        "rows_refreshed": cleared,
     }

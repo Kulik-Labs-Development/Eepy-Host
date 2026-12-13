@@ -950,3 +950,358 @@ def test_tool_key_works_on_the_inst_proxy_shape(client, instance_template_id):
 
     # ... while management routes still reject it.
     assert client.get("/api/mcp/config/list", headers=_h(eekey)).status_code == 401
+
+# ---------------------------------------------------------------------------
+# Fix round 2 (F19-F26): F20 budgeted+deduped auto-capture, F21 effective tool
+# count on the card, F22 the official-capture propagation lever, F23 the
+# superuser's own-row resolution, F26a off-loop capture halves, F26b the remap
+# with an empty known set. (F19's OAuth-instance coverage lives in
+# tests/test_mcp_oauth.py, where the fake provider fixtures are.)
+# ---------------------------------------------------------------------------
+@pytest.fixture(scope="module")
+def undeclared_template_id(client):
+    """An mcp-server template with NO captured schemas but DECLARED tool names
+    (F26b): tools/list offers them from runtime_config.tool_names, and with a
+    32-char instance key those composites overflow the 64-char name budget."""
+    from database import SessionLocal
+    from models.mcp_models import MCPTemplate
+
+    template_id = "f26bf"
+    fake_path = os.path.join(os.path.dirname(__file__), "fake_long_tools_server.py")
+    db = SessionLocal()
+    try:
+        existing = db.query(MCPTemplate).filter(MCPTemplate.id == template_id).first()
+        if existing:
+            db.delete(existing)
+            db.commit()
+        db.add(MCPTemplate(
+            id=template_id,
+            name="Undeclared Tools Fake",
+            description="Test-only template: declared tool names, nothing captured.",
+            config_schema={
+                "category": "Test",
+                "type": "object",
+                "properties": {
+                    "FAKE_DOMAIN_FIELD": {"type": "string", "label": "Domain", "required": True},
+                    "FAKE_API_KEY": {"type": "password", "label": "API Key", "required": True},
+                    "FAKE_AUTH_CODE": {"type": "password", "label": "Auth Code", "required": True},
+                },
+                "required": ["FAKE_DOMAIN_FIELD", "FAKE_API_KEY", "FAKE_AUTH_CODE"],
+            },
+            runtime="mcp-server",
+            runtime_config={
+                "command": [sys.executable, fake_path],
+                "env": {"PYTHONUNBUFFERED": "1"},
+                "env_mapping": {
+                    "FAKE_DOMAIN_FIELD": "FAKE_DOMAIN",
+                    "FAKE_API_KEY": "FAKE_API_KEY",
+                    "FAKE_AUTH_CODE": "FAKE_API_TOKEN",
+                },
+                "tool_names": [LONG_TOOL_A, LONG_TOOL_B],
+            },
+            approved_by_admin=True,
+            enabled_global=True,
+        ))
+        db.commit()
+    finally:
+        db.close()
+    yield template_id
+    from api import mcp_bridge
+    mcp_bridge.shutdown_all_instances()
+
+
+def _clear_row_captures(template_id: str, instance_key: str | None = None) -> None:
+    """Drop the per-connection captures of one template's rows (the register
+    auto-capture may have stored one; these tests assert on capture state)."""
+    from database import SessionLocal
+    from models.mcp_models import UserMCPConfig
+
+    _db = SessionLocal()
+    try:
+        q = _db.query(UserMCPConfig).filter(UserMCPConfig.template_name == template_id)
+        if instance_key is not None:
+            q = q.filter(UserMCPConfig.instance_key == instance_key)
+        for cfg_row in q.all():
+            cfg_row.discovered_tools_json = None
+            cfg_row.tools_captured_at = None
+            cfg_row.discovery_failed = None
+        _db.commit()
+    finally:
+        _db.close()
+
+
+def test_auto_capture_dedup_and_budget(client, instance_template_id):
+    """F20: the register-triggered auto-capture spawns a sidecar, so it is
+    bounded on BOTH axes - concurrent captures of one (user, template,
+    credentials) collapse onto the in-flight one, and the whole path is charged
+    to the SAME per-user MCP budget as the proxy/test/discover routes."""
+    import asyncio
+    from unittest import mock
+
+    from api import mcp_endpoints
+    from database import SessionLocal, User
+
+    username = f"msf20{random.randint(10000, 99999)}"
+    assert client.post("/auth/signup", json={
+        "username": username, "email": f"{username}@example.com",
+        "password": "msf20-password-1"}).status_code == 200
+    token = client.post("/auth/login",
+                        json={"username": username, "password": "msf20-password-1"}).json()["access_token"]
+    assert _register(client, token, instance_template_id, CREDS_PRIMARY).status_code == 200
+    _db = SessionLocal()
+    try:
+        user_id = _db.query(User).filter(User.username == username).first().id
+    finally:
+        _db.close()
+
+    calls: list[str] = []
+
+    async def slow_capture(db, user, template, cfg_row, per_row=True):
+        calls.append(cfg_row.instance_key or "primary")
+        await asyncio.sleep(0.05)  # wide enough for the siblings to interleave
+        return {"template_id": template.id, "tool_count": 0, "added": 0,
+                "removed": 0, "changed": 0, "tools": []}
+
+    async def five_registers() -> None:
+        await asyncio.gather(*[
+            mcp_endpoints.auto_discover_after_register(user_id, instance_template_id, None)
+            for _ in range(5)
+        ])
+
+    # A register LOOP is an upsert - nothing but this guard bounds it: five
+    # concurrent captures of one (user, template, credentials) spawn ONE.
+    with mock.patch.object(mcp_endpoints, "capture_tools_for_config", slow_capture):
+        asyncio.run(five_registers())
+    assert calls == ["primary"], calls
+
+    # The in-flight marker is released afterwards (the next capture runs).
+    calls.clear()
+    with mock.patch.object(mcp_endpoints, "capture_tools_for_config", slow_capture):
+        asyncio.run(mcp_endpoints.auto_discover_after_register(
+            user_id, instance_template_id, None))
+    assert calls == ["primary"], calls
+
+    # Over the per-user MCP budget: the capture is SKIPPED (the connect
+    # already succeeded - only the sidecar spawn is withheld).
+    calls.clear()
+    with mock.patch.object(mcp_endpoints.rate_limit.mcp_tool_call_limiter, "limit", 0):
+        asyncio.run(mcp_endpoints.auto_discover_after_register(
+            user_id, instance_template_id, None))
+    assert calls == [], calls
+    # ... and the skip did not leave the in-flight marker behind.
+    assert mcp_endpoints._AUTO_CAPTURE_INFLIGHT == set()
+
+
+def test_config_list_reports_the_effective_tool_count(client, user_token, instance_template_id):
+    """F21: the card's number is the number the caller can CALL - the row's own
+    capture when it has one, else the template's official capture - and the
+    row's own capture size is reported so the UI can show the delta."""
+    from database import SessionLocal
+    from models.mcp_models import MCPTemplate, UserMCPConfig
+
+    _db = SessionLocal()
+    try:
+        row = _db.query(MCPTemplate).filter(MCPTemplate.id == instance_template_id).first()
+        row.discovered_tools = [
+            {"name": n, "description": n, "inputSchema": {"type": "object"}}
+            for n in ("list_items", "create_item", "bad_item", "check_env")
+        ]
+        _db.commit()
+    finally:
+        _db.close()
+
+    assert _register(client, user_token, instance_template_id, CREDS_PRIMARY,
+                     instance_key="counts").status_code == 200
+    # The register auto-capture may have frozen a capture already; start from
+    # "no row capture" so the template fallback is what is measured.
+    _clear_row_captures(instance_template_id, "counts")
+    row = _row(client, user_token, "counts")
+    assert row["effective_tool_count"] == 4, row
+    assert row["captured_tool_count"] is None, row
+
+    # A NARROWER per-connection capture: the effective count follows the row.
+    _db = SessionLocal()
+    try:
+        cfg = (
+            _db.query(UserMCPConfig)
+            .filter(UserMCPConfig.template_name == instance_template_id,
+                    UserMCPConfig.instance_key == "counts")
+            .first()
+        )
+        assert cfg is not None
+        cfg.discovered_tools_json = [
+            {"name": "list_items", "description": "list", "inputSchema": {"type": "object"}},
+            {"name": "create_item", "description": "create", "inputSchema": {"type": "object"}},
+        ]
+        _db.commit()
+    finally:
+        _db.close()
+
+    row = _row(client, user_token, "counts")
+    assert row["effective_tool_count"] == 2, row
+    assert row["captured_tool_count"] == 2, row
+
+
+def test_superuser_official_capture_resolves_the_unkeyed_row(client, auth_user, fake_template_id):
+    """The superuser's OFFICIAL capture (the schema every user falls back to)
+    comes from their PRIMARY connection even when they also hold a KEYED
+    instance - and even when that keyed row is the OLDER one, so only the
+    unkeyed preference can make this pass.
+
+    The sort key is the BOOLEAN `instance_key IS NULL` (TRUE for the unkeyed
+    row), ordered DESC - flipping it to ASC puts a keyed row first and publishes
+    that instance's upstream schema as everyone's official default. This test is
+    the pin on that direction (F23 was filed on an inverted reading of it)."""
+    from datetime import UTC, datetime, timedelta
+    from unittest import mock
+
+    from conftest import FAKE_CREDS
+
+    from database import SessionLocal
+    from models.mcp_models import UserMCPConfig
+
+    # A keyed instance of the same template, backdated so created_at ordering
+    # would also pick it.
+    assert _register(client, auth_user["token"], fake_template_id,
+                     {**FAKE_CREDS, "FAKE_API_KEY": "keyed-instance-key"},
+                     instance_key="sukeyed").status_code == 200
+    _db = SessionLocal()
+    try:
+        keyed = (
+            _db.query(UserMCPConfig)
+            .filter(UserMCPConfig.template_name == fake_template_id,
+                    UserMCPConfig.instance_key == "sukeyed")
+            .first()
+        )
+        assert keyed is not None
+        keyed.created_at = datetime.now(UTC) - timedelta(days=7)
+        _db.commit()
+    finally:
+        _db.close()
+
+    seen: dict = {}
+
+    async def spy_capture(db, user, template, cfg_row, per_row=True):
+        seen["instance_key"] = cfg_row.instance_key
+        seen["per_row"] = per_row
+        return {"template_id": template.id, "instance_key": cfg_row.instance_key,
+                "tool_count": 0, "added": 0, "removed": 0, "changed": 0, "tools": []}
+
+    with mock.patch("api.mcp_endpoints.capture_tools_for_config", spy_capture):
+        r = client.post(f"/superuser/mcp/templates/{fake_template_id}/discover",
+                        headers=_h(auth_user["token"]))
+    assert r.status_code == 200, r.text
+    assert seen["instance_key"] is None, seen
+    assert seen["per_row"] is False, seen
+
+
+def test_superuser_discover_refresh_rows_clears_row_captures(client, auth_user, fake_template_id):
+    """F22: the official capture is a FALLBACK, so re-running discovery alone
+    changes nothing for a connection that captured its own tools. The
+    ?refresh_rows=true lever clears the per-connection captures (they fall back
+    to the new official capture) and reports how many rows it cleared."""
+    from datetime import datetime
+
+    from database import SessionLocal, User
+    from models.mcp_models import UserMCPConfig
+
+    _db = SessionLocal()
+    try:
+        user = _db.query(User).filter(User.username == auth_user["username"]).first()
+        cfg = (
+            _db.query(UserMCPConfig)
+            .filter(UserMCPConfig.owner_id == user.id,
+                    UserMCPConfig.template_name == fake_template_id,
+                    UserMCPConfig.instance_key.is_(None))
+            .first()
+        )
+        assert cfg is not None
+        cfg.discovered_tools_json = [
+            {"name": "stale_tool", "description": "stale", "inputSchema": {"type": "object"}}
+        ]
+        cfg.tools_captured_at = datetime(2020, 1, 1)
+        cfg.discovery_failed = None
+        _db.commit()
+        cfg_id = cfg.id
+    finally:
+        _db.close()
+
+    # Without the lever: the row's own capture SURVIVES the official capture.
+    r = client.post(f"/superuser/mcp/templates/{fake_template_id}/discover",
+                    headers=_h(auth_user["token"]))
+    assert r.status_code == 200, r.text
+    assert r.json()["rows_refreshed"] == 0, r.text
+    _db = SessionLocal()
+    try:
+        assert _db.get(UserMCPConfig, cfg_id).discovered_tools_json is not None
+    finally:
+        _db.close()
+
+    # With it: every row capture for the template is cleared (the official
+    # capture is now in force) and the count is reported.
+    r = client.post(f"/superuser/mcp/templates/{fake_template_id}/discover?refresh_rows=true",
+                    headers=_h(auth_user["token"]))
+    assert r.status_code == 200, r.text
+    assert r.json()["rows_refreshed"] >= 1, r.text
+    _db = SessionLocal()
+    try:
+        row = _db.get(UserMCPConfig, cfg_id)
+        assert row.discovered_tools_json is None
+        assert row.tools_captured_at is None
+    finally:
+        _db.close()
+
+
+def test_capture_offloads_its_sync_halves_off_the_event_loop():
+    """F26a: the Fernet decrypt, the previous-capture parse and the diff
+    fingerprinting (one json.dumps per tool) are sync CPU work inside an
+    `async def` route - they must run in a worker thread, and the helpers must
+    stay plain `def` so they can be offloaded."""
+    import inspect
+
+    from api import mcp_endpoints
+
+    src = inspect.getsource(mcp_endpoints.capture_tools_for_config)
+    assert "to_thread(_decrypt_for_capture" in src
+    assert "to_thread(_previous_capture" in src
+    assert "to_thread(_tools_diff" in src
+    assert "decrypt_credentials(" not in src, "the decrypt moved into _decrypt_for_capture"
+
+    for fn in (mcp_endpoints._decrypt_for_capture, mcp_endpoints._previous_capture,
+               mcp_endpoints._tools_diff, mcp_endpoints._mark_capture_failed):
+        assert not inspect.iscoroutinefunction(fn), f"{fn.__name__} must be a sync def"
+
+
+def test_undiscovered_template_remaps_an_overflowing_name(client, user_token, undeclared_template_id):
+    """F26b: with NO captured schemas the offered names come from
+    runtime_config.tool_names; a name that overflows the 64-char budget still
+    carries the hash tail, and the call path must remap it to the RAW upstream
+    tool. The old `if known` guard skipped the remap on an empty known set and
+    forwarded the truncated+tail name to the upstream verbatim."""
+    assert _register(client, user_token, undeclared_template_id, CREDS_PRIMARY,
+                     instance_key=LONG_KEY).status_code == 200
+    # Nothing captured anywhere: the declared names are the whole schema.
+    _clear_row_captures(undeclared_template_id)
+
+    r = _rpc(client, user_token, "tools/list", {})
+    assert r.status_code == 200, r.text
+    offered = sorted(
+        t["name"] for t in r.json()["result"]["tools"]
+        if t["name"].startswith(f"{undeclared_template_id}__{LONG_KEY}__")
+    )
+    assert len(offered) == 2, offered
+    assert all(len(n) <= 64 for n in offered), offered
+    assert all(re.search(r"-[0-9a-f]{10}$", n) for n in offered), offered
+
+    echoed = set()
+    for n in offered:
+        r = _rpc(client, user_token, "tools/call",
+                 {"name": n, "arguments": {"limit": 1, "name": "x"}})
+        assert r.status_code == 200, r.text
+        result = r.json()["result"]
+        assert result["isError"] is False, result
+        text = result["content"][0]["text"]
+        assert "api=primary-key-AAA" in text, text
+        # The RAW upstream tool name reached the sidecar (not the truncated one).
+        echoed.add(text[len("tool="):].split(" ", 1)[0])
+    assert echoed == {LONG_TOOL_A, LONG_TOOL_B}, echoed
