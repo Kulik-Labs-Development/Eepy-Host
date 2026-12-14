@@ -328,7 +328,7 @@ def test_seeded_template_shape(client):
     assert o["scopes"] == TOKEN_SCOPE
     assert o["auth_label"] == "Mercury Bank"
     assert o["resource"] == "https://mcp.mercury.com/mcp"
-    assert t.config_schema == {}
+    assert t.config_schema == {"category": "Finance / Banking"}
     assert t.repo_url == "https://docs.mercury.com/docs/connecting-mercury-mcp"
 
 
@@ -340,7 +340,7 @@ def test_template_list_surfaces_oauth(client):
     row = next((t for t in r.json() if t["id"] == TEMPLATE_ID), None)
     assert row is not None
     assert row["auth_mode"] == "oauth"
-    assert row["config_schema"] == {}
+    assert row["config_schema"] == {"category": "Finance / Banking"}
 
 
 # ---------------------------------------------------------------------------

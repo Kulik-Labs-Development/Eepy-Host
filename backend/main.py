@@ -1928,7 +1928,7 @@ def seed_mcp_templates():
             "authorization code + PKCE); the resulting tokens are stored "
             "encrypted and refreshed automatically."
         ),
-        config_schema={},
+        config_schema={"category": "Mobility / Ride-hailing"},
         runtime="mcp-server",
         runtime_config={
             "url": "https://mcp.uber.com",
@@ -1951,7 +1951,7 @@ def seed_mcp_templates():
             "PKCE); the resulting tokens are stored encrypted and refreshed "
             "automatically."
         ),
-        config_schema={},
+        config_schema={"category": "Food / Delivery"},
         runtime="mcp-server",
         runtime_config={
             "url": "https://mcp.ubereats.com",
@@ -2156,7 +2156,7 @@ def seed_mcp_templates():
             "operations are available through this server - payments and "
             "transfers must be initiated in Mercury."
         ),
-        config_schema={},
+        config_schema={"category": "Finance / Banking"},
         runtime="mcp-server",
         runtime_config={
             "url": "https://mcp.mercury.com",
@@ -2289,7 +2289,7 @@ def seed_mcp_templates():
             "encrypted and refreshed automatically. v1 uses the US region "
             "endpoints."
         ),
-        config_schema={},
+        config_schema={"category": "Voice / Audio AI"},
         runtime="mcp-server",
         runtime_config={
             "url": "https://api.elevenlabs.io",
@@ -2532,7 +2532,7 @@ def seed_mcp_templates():
             "automatically. Hosted by Atlassian, not built or operated by "
             "Eepy — the gateway only brokers the sign-in."
         ),
-        config_schema={},
+        config_schema={"category": "Project Management / Collaboration"},
         runtime="mcp-server",
         runtime_config={
             "url": "https://mcp.atlassian.com",

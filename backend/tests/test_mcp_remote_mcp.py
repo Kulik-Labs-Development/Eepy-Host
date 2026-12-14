@@ -350,7 +350,7 @@ def test_atlassian_shape(client):
     t = _template("atlassian")
     assert t.runtime == "mcp-server"
     assert t.image_tag is None, "url templates have no sidecar image"
-    assert t.config_schema == {}
+    assert t.config_schema == {"category": "Project Management / Collaboration"}
     rc = t.runtime_config
     assert rc["url"] == "https://mcp.atlassian.com"
     assert rc["endpoint"] == "/v2/mcp?tools=all"
