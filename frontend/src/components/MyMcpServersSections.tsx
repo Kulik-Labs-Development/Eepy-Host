@@ -59,6 +59,8 @@ export interface MyConfig {
   captured_tool_count?: number | null;
   is_active: boolean;
   last_used_at: string | null;
+  /** Row creation instant (ConfigOut has carried it all along; the age box reads it). */
+  created_at?: string | null;
 }
 
 // The capture-badge presentation (F18): captured (sage) / stale (amber) /
@@ -116,6 +118,28 @@ const STATE_STYLE: Record<string, { chip: string; led: string; label: string }> 
 
 function statText(value: number | null | undefined): string {
   return value === null || value === undefined ? '\u2014' : value.toLocaleString('en-US');
+}
+
+// Relative-time helpers for the real per-connection stat boxes (Max 21:23:
+// fill the small boxes with stats that should actually be used).
+function relAgo(iso?: string | null): string {
+  if (!iso) return "never";
+  const d = Date.now() - new Date(iso).getTime();
+  if (d < 60000) return "just now";
+  const m = Math.floor(d / 60000);
+  if (m < 60) return m + "m ago";
+  const h = Math.floor(m / 60);
+  if (h < 48) return h + "h ago";
+  return Math.floor(h / 24) + "d ago";
+}
+
+function ageStr(iso?: string | null): string {
+  if (!iso) return "\u2014";
+  const d = Date.now() - new Date(iso).getTime();
+  if (d < 3600000) return "new";
+  const h = Math.floor(d / 3600000);
+  if (h < 48) return h + "h";
+  return Math.floor(h / 24) + "d";
 }
 
 // Inline SVG chart (polyline + axis ticks) in the Retro Cozy palette. The
@@ -591,6 +615,18 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
           {open && (
             <div className="mt-3">
               <div className="flex gap-3 flex-wrap mb-3">
+                <div className="well pixel-caps p-3 min-w-32 [--cap:theme('colors.eepy.sage')]">
+                  <span className="label-pixel">Connection age</span>
+                  <span className="block font-pixel font-bold text-xl text-eepy-cream leading-tight">{ageStr(cfg.created_at)}</span>
+                </div>
+                <div className="well pixel-caps p-3 min-w-32 [--cap:theme('colors.eepy.sage')]">
+                  <span className="label-pixel">Last used</span>
+                  <span className="block font-pixel font-bold text-xl text-eepy-cream leading-tight">{relAgo(cfg.last_used_at)}</span>
+                </div>
+                <div className="well pixel-caps p-3 min-w-32 [--cap:theme('colors.eepy.sage')]">
+                  <span className="label-pixel">Callable tools</span>
+                  <span className="block font-pixel font-bold text-xl text-eepy-cream leading-tight">{statText(cfg.effective_tool_count)}</span>
+                </div>
                 <button
                   type="button"
                   onClick={() => setChartOpen((prev) => ({ ...prev, [cfg.id]: !prev[cfg.id] }))}
