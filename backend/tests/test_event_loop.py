@@ -156,6 +156,31 @@ def test_proxy_hot_path_works_through_sync_dependency(client, loop_fake_template
     assert r.json()["status"] == "ok"
 
 
+def test_superuser_discover_bulk_update_is_offloaded():
+    """F28 guard: the superuser discover route is `async def` (it awaits the
+    sidecar capture), so its `?refresh_rows=true` bulk UPDATE + commit is sync
+    DB work that must NOT run on the event loop. Verified by source, so a
+    regression to an inline `.update()` / `db.commit()` fails the suite.
+    """
+    import main
+
+    route = inspect.getsource(main.discover_mcp_tools)
+    assert "to_thread" in route, (
+        "discover_mcp_tools must offload the refresh_rows bulk update via "
+        "asyncio.to_thread (Critical Nuance #5)")
+    assert ".update(" not in route and "db.commit()" not in route, (
+        "the refresh_rows bulk UPDATE + commit belongs in the offloaded sync "
+        "helper, not inline in the async route")
+
+    helper = main._refresh_per_connection_captures
+    assert not inspect.iscoroutinefunction(helper), (
+        "_refresh_per_connection_captures must stay a sync `def` so it can be "
+        "offloaded to a worker thread")
+    body = inspect.getsource(helper)
+    assert ".update(" in body and "db.commit()" in body, (
+        "the bulk UPDATE + commit must live in the helper")
+
+
 def test_profile_patch_accepts_full_name_body(client):
     """Contract guard for the Pydantic-body update_profile (frontend sends
     {"full_name": ...}, including null)."""

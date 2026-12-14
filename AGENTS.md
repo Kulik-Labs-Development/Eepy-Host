@@ -1430,7 +1430,15 @@ proxies each `tools/call` to `POST /api/mcp/proxy/{template}/{tool}`):
    - Endpoints that genuinely await non-blocking I/O (the MCP bridge, httpx
      upstream calls, `request.json()` streaming) stay `async def`; their sync
      DB work goes in a sync dependency (`get_proxy_context`) or is offloaded
-     with `asyncio.to_thread`.
+     with `asyncio.to_thread`. "Sync DB work" includes one bulk `UPDATE` +
+     `commit`: `main.discover_mcp_tools`' `?refresh_rows=true` leg is a bulk
+     UPDATE over every config row of the template, so it lives in the sync
+     helper `_refresh_per_connection_captures` and is reached with
+     `await asyncio.to_thread(...)` (F28 — an inline version blocks the loop on
+     the same route that just spent seconds spawning a sidecar). Pinned by
+     `tests/test_event_loop.py::test_superuser_discover_bulk_update_is_offloaded`,
+     which reads the route's source: do not inline `.update(` / `db.commit()`
+     back into an `async def` route.
    - In `api/mcp_bridge.py`, blocking work (spawns, image pulls, kills,
      liveness) is ALWAYS wrapped in `asyncio.to_thread` from the async entry
      points. `_spawn_docker`/`_spawn_subprocess` are sync on purpose.
@@ -1464,17 +1472,44 @@ proxies each `tools/call` to `POST /api/mcp/proxy/{template}/{tool}`):
    Do not "fix" this by treating blank as delete — that would wipe every
    secret the wizard could not prefill on the first save of an edit.
 
-9. **OAuth logins are INSTANCE-SCOPED end to end.** The callback
-   (`GET /api/mcp/oauth/callback`) is a PUBLIC browser redirect with no
-   session, so the target instance rides the signed state JWT (`ik`, added by
-   `build_authorize_url(..., instance_key=...)`; the authorize route takes
-   `?instance=`). `store_tokens` resolves the target row with the shared
-   resolver (`_instance_row_for_owner`: the keyed row for a named instance, the
-   UNKEYED primary otherwise) and `ensure_fresh_token` re-reads and re-writes
-   the same row, so a "New instance" OAuth login can never repoint an existing
-   connection at the new account's tokens. A state signed before the `ik` field
-   existed reads as the primary. Two tabs completing at once hit the partial
-   unique index and render a clean 409 page (never a 500).
+9. **OAuth logins are INSTANCE-SCOPED end to end — read side AND write side.**
+   The callback (`GET /api/mcp/oauth/callback`) is a PUBLIC browser redirect
+   with no session, so the target instance rides the signed state JWT (`ik`,
+   added by `build_authorize_url(..., instance_key=...)`; the authorize route
+   takes `?instance=`). ONE key resolves EVERY row this flow touches, always
+   through the shared resolver (`api.mcp_endpoints._instance_row_for_owner`:
+   an explicit key matches that row exactly, no key resolves the UNKEYED
+   primary, and there is NO fallback to a keyed row — F3):
+   - **the client resolution (F27)** — `build_authorize_url` →
+     `complete_config_for_user(template, user_id, instance_key)` → `_user_creds`,
+     which reads the per-tenant `client_id_field` value, the per-user discovery
+     URL and the per-user DCR state from THAT row. The callback passes the same
+     `ik` to `complete_config_for_user` before exchanging the code, so the
+     exchange presents the client_id the authorize URL was built from.
+   - **the token write** — `store_tokens` resolves the target row with the same
+     resolver (a keyed login whose row does not exist yet CREATES that keyed
+     row) and `ensure_fresh_token` re-reads and re-writes the same row.
+
+   Both halves must agree on the row, and that is the whole point: the OAuth
+   app is per CONNECTION (X keeps one live grant per app+user; Zoho's URL and
+   its RFC 7591 client belong to one server), so issuing a keyed login against
+   the primary's client while storing the tokens on the keyed row binds the
+   refresh_token to the wrong client — a permanent `invalid_client` 409 that
+   reconnect cannot fix. The internal per-user DCR write-back
+   (`_resolve_per_user_dcr` → `store_tokens`) is keyed by the same instance for
+   the same reason: unkeyed it manufactured a PHANTOM primary row holding
+   nothing but the DCR fields, for every keyed login and every refresh.
+
+   **The unscoped login** (the library's plain "Connect", which sends no
+   `?instance=`) is the PRIMARY by definition and there is no keyed fallback:
+   for a keyed-only account the client resolution finds no row and fails closed
+   naming the missing field (a 503 with "connect with it before signing in"),
+   rather than silently issuing against — or storing tokens onto — an instance
+   the caller never addressed. A state signed before the `ik` field existed
+   reads as the primary. Two tabs completing at once hit the partial unique
+   index and render a clean 409 page (never a 500).
+   Tests: `tests/test_mcp_oauth.py` §12 (the write) and §13 (the read; each
+   test there was verified to fail when its fix is reverted).
 
 ## Code Style Guidelines
 

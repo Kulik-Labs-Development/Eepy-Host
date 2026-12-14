@@ -1462,8 +1462,13 @@ async def mcp_oauth_callback(
         return _oauth_page("<b>This integration is no longer available.</b>", status=400)
     if mcp_oauth.oauth_config(template) is None:
         return _oauth_page("<b>This integration is not configured for OAuth login.</b>", status=400)
+    # F19: the target instance rode the signed state (the callback is public and
+    # carries no session). F27: it scopes BOTH halves of the exchange - the
+    # config resolution below (the client_id the authorize URL was built from,
+    # read from that instance's own row) and the token write further down.
+    instance_key = _query_instance(str(payload.get("ik") or "")) or None
     try:
-        cfg = mcp_oauth.complete_config_for_user(template, user.id)
+        cfg = mcp_oauth.complete_config_for_user(template, user.id, instance_key)
     except mcp_oauth.OAuthError as exc:
         return _oauth_page(f"<b>Login failed.</b><br>{html.escape(str(exc))}", status=400)
     if not code:
@@ -1474,9 +1479,8 @@ async def mcp_oauth_callback(
             mcp_oauth.exchange_code, cfg, code, payload["cv"], redirect_uri)
     except mcp_oauth.OAuthError as exc:
         return _oauth_page(f"<b>Login failed.</b><br>{html.escape(str(exc))}", status=400)
-    # F19: the target instance rode the signed state (the callback is public and
-    # carries no session), so the token blob lands on THAT instance's row.
-    instance_key = _query_instance(str(payload.get("ik") or "")) or None
+    # The token blob lands on THAT instance's row (instance_key, resolved
+    # from the signed state before the code exchange).
     try:
         await asyncio.to_thread(
             mcp_oauth.store_tokens, user.id, template, mcp_oauth.tokens_to_creds(tokens),

@@ -172,7 +172,7 @@ def test_x_authorize_url_resolves_user_client_id(client, monkeypatch):
     _x_guard(monkeypatch)
     monkeypatch.setattr(
         mcp_oauth, "_user_creds",
-        lambda user_id, tid: {"X_CLIENT_ID": "test-x-client-id"})
+        lambda user_id, tid, instance_key=None: {"X_CLIENT_ID": "test-x-client-id"})
     t = _template("x")
     url = mcp_oauth.build_authorize_url(t, 999999, mcp_oauth.oauth_base_url())
     parsed = urlparse(url)
@@ -275,12 +275,12 @@ def test_zoho_discovery_and_dcr_resolve_config(client, monkeypatch):
     _zoho_guard(monkeypatch)
     monkeypatch.setattr(
         mcp_oauth, "_user_creds",
-        lambda user_id, tid: {"ZOHO_MCP_URL": ZOHO_USER_URL})
+        lambda user_id, tid, instance_key=None: {"ZOHO_MCP_URL": ZOHO_USER_URL})
     _ZohoFakeClient.posts = []
     monkeypatch.setattr(mcp_oauth.httpx, "Client", _ZohoFakeClient)
     stored = []
     monkeypatch.setattr(mcp_oauth, "store_tokens",
-                        lambda uid, tpl, creds: stored.append(dict(creds)))
+                        lambda uid, tpl, creds, ik=None: stored.append(dict(creds)))
     t = _template("zoho")
     cfg = mcp_oauth.complete_config_for_user(t, 999999)
     assert cfg["authorize_endpoint"] == "https://auth.example/oauth"
@@ -300,7 +300,7 @@ def test_zoho_dcr_reuse_on_matching_issuer(client, monkeypatch):
     _zoho_guard(monkeypatch)
     monkeypatch.setattr(
         mcp_oauth, "_user_creds",
-        lambda user_id, tid: {
+        lambda user_id, tid, instance_key=None: {
             "ZOHO_MCP_URL": ZOHO_USER_URL,
             "zoho_dcr_client_id": "stored-zoho-client",
             "zoho_dcr_issuer": ZOHO_ISSUER,
@@ -317,7 +317,7 @@ def test_zoho_authorize_url_resolves_user_host(client, monkeypatch):
     _zoho_guard(monkeypatch)
     monkeypatch.setattr(
         mcp_oauth, "_user_creds",
-        lambda user_id, tid: {
+        lambda user_id, tid, instance_key=None: {
             "ZOHO_MCP_URL": ZOHO_USER_URL,
             "zoho_dcr_client_id": "stored-zoho-client",
             "zoho_dcr_issuer": ZOHO_ISSUER,

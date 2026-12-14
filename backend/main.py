@@ -3881,6 +3881,35 @@ def list_mcp_template_discovery(
     return out
 
 
+def _refresh_per_connection_captures(db: Session, template_id: str) -> int:
+    """Clear every config row's PER-CONNECTION capture for a template (the
+    ``?refresh_rows=true`` lever of the superuser discover route) and return
+    how many rows it touched.
+
+    F28: a plain sync helper ON PURPOSE. This is a bulk UPDATE over every row
+    of the template plus the commit - sync SQLAlchemy work that scales with the
+    user base - and the route that calls it is ``async def`` (it awaits the
+    sidecar capture), so it MUST be reached through ``asyncio.to_thread``.
+    Inline it blocks the event loop for its whole duration on the very route
+    that just spent seconds spawning a sidecar (Critical Nuance #5). Guarded by
+    tests/test_event_loop.py::test_superuser_discover_bulk_update_is_offloaded.
+    """
+    cleared = (
+        db.query(mcp_models.UserMCPConfig)
+        .filter(mcp_models.UserMCPConfig.template_name == template_id)
+        .update(
+            {
+                mcp_models.UserMCPConfig.discovered_tools_json: None,
+                mcp_models.UserMCPConfig.tools_captured_at: None,
+                mcp_models.UserMCPConfig.discovery_failed: None,
+            },
+            synchronize_session=False,
+        )
+    )
+    db.commit()
+    return cleared
+
+
 @app.post("/superuser/mcp/templates/{template_id}/discover")
 async def discover_mcp_tools(
     template_id: str,
@@ -3961,19 +3990,13 @@ async def discover_mcp_tools(
     # failed capture must not invalidate anything).
     cleared = 0
     if refresh_rows:
-        cleared = (
-            db.query(mcp_models.UserMCPConfig)
-            .filter(mcp_models.UserMCPConfig.template_name == template_id)
-            .update(
-                {
-                    mcp_models.UserMCPConfig.discovered_tools_json: None,
-                    mcp_models.UserMCPConfig.tools_captured_at: None,
-                    mcp_models.UserMCPConfig.discovery_failed: None,
-                },
-                synchronize_session=False,
-            )
-        )
-        db.commit()
+        import asyncio
+
+        # F28: off the event loop - the bulk UPDATE + commit is sync DB work in
+        # an async route (Critical Nuance #5), the same offload the capture
+        # commit uses in api.mcp_endpoints.capture_tools_for_config.
+        cleared = await asyncio.to_thread(
+            _refresh_per_connection_captures, db, template_id)
         logger.info(
             f"Superuser {superuser.username} refreshed per-connection captures for "
             f"'{template_id}' ({cleared} row captures cleared -> official capture in force)"

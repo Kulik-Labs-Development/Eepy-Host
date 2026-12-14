@@ -237,11 +237,20 @@ def discover_authorization_server(url: str) -> dict[str, Any]:
 
 
 def _resolve_per_user_dcr(template: MCPTemplate, user_id: int,
-                          creds: dict[str, Any], as_meta: dict[str, Any]) -> str:
+                          creds: dict[str, Any], as_meta: dict[str, Any],
+                          instance_key: str | None = None) -> str:
     """The per-user RFC 7591 client for this authorization server: reuse
     the one stored in the user's credentials blob when its issuer still
     matches, otherwise register a fresh public client (no secret - PKCE)
-    and store the result in the same blob (store_tokens merges)."""
+    and store the result in the same blob (store_tokens merges).
+
+    ``instance_key`` (F27) names the instance whose blob holds the DCR
+    state. The write-back goes to THAT row (``store_tokens(..., key)``):
+    unkeyed, a keyed-only account found no row to merge into and the
+    INSERT branch manufactured a PHANTOM primary row holding nothing but
+    the DCR fields - an extra card in "My MCP Servers" with no token, no
+    MCP URL, while the keyed row still carried no DCR client_id and every
+    refresh re-registered a fresh provider client."""
     tid = template.id
     issuer = str(as_meta.get("issuer") or "").strip()
     client_id = str(creds.get(f"{tid}_dcr_client_id") or "").strip()
@@ -282,18 +291,24 @@ def _resolve_per_user_dcr(template: MCPTemplate, user_id: int,
     store_tokens(user_id, template, {
         f"{tid}_dcr_client_id": new_client_id,
         f"{tid}_dcr_issuer": issuer,
-    })
+    }, instance_key)
     return new_client_id
 
 
 def _discovery_config_for_user(template: MCPTemplate, user_id: int,
-                               cfg: dict[str, Any], discovery_field: str) -> dict[str, Any]:
+                               cfg: dict[str, Any], discovery_field: str,
+                               instance_key: str | None = None) -> dict[str, Any]:
     """The OAuth config resolved for a per-user authorization server
     (Zoho's Authorization-on-Demand shape): the user's stored URL names
     the host, the endpoints come from its RFC 8414 metadata, the client
     from a per-user DCR (state in the credentials blob). The resource
-    indicator (RFC 8707) is the user's full URL."""
-    creds = _user_creds(user_id, template.id)
+    indicator (RFC 8707) is the user's full URL.
+
+    ``instance_key`` (F27) selects the ROW all three of those read from and
+    the DCR write-back lands on: the per-user URL and the DCR state are per
+    connection, so a keyed login discovers against the keyed instance's URL
+    and reuses its registered client."""
+    creds = _user_creds(user_id, template.id, instance_key)
     url = str(creds.get(discovery_field) or "").strip()
     if not url:
         raise OAuthError(
@@ -309,7 +324,8 @@ def _discovery_config_for_user(template: MCPTemplate, user_id: int,
         "resource": url,
     }
     if str(cfg.get("dcr") or "") == "per_user":
-        resolved["client_id"] = _resolve_per_user_dcr(template, user_id, creds, as_meta)
+        resolved["client_id"] = _resolve_per_user_dcr(
+            template, user_id, creds, as_meta, instance_key)
     else:
         raise OAuthError("This login has no way to resolve its OAuth client.")
     return resolved
@@ -342,8 +358,17 @@ def build_authorize_url(template: MCPTemplate, user_id: int, base_url: str,
     ``instance_key`` (F19) rides the state as ``ik``: the callback is a PUBLIC
     browser redirect with no session, so the signed state is the only place the
     target INSTANCE can survive the round trip. Omit it for the primary.
+
+    It ALSO scopes the client resolution (F27): the URL's ``client_id`` -
+    the per-tenant field, the per-user discovery host, the per-user DCR
+    client - is read from that instance's own stored credentials, so the
+    consent screen runs under the SAME OAuth client the row it writes to was
+    configured with. Resolving it from an arbitrary row issued a keyed login
+    against the primary's client_id while storing the tokens on the keyed
+    row: the provider bound the refresh_token to the other app and every
+    later refresh failed ``invalid_client``, which reconnect could not fix.
     """
-    cfg = complete_config_for_user(template, user_id)
+    cfg = complete_config_for_user(template, user_id, instance_key)
     _guard_endpoint(str(cfg["authorize_endpoint"]))
     _guard_endpoint(str(cfg["token_endpoint"]))
 
@@ -383,18 +408,32 @@ def decode_state(state: str) -> dict[str, Any] | None:
     if not payload or "cv" not in payload or "tid" not in payload or "sub" not in payload:
         return None
     return payload
-def _user_creds(user_id: int, template_id: str) -> dict[str, Any]:
+def _user_creds(user_id: int, template_id: str,
+                instance_key: str | None = None) -> dict[str, Any]:
     """The user's stored config for the template, decrypted. {} on any
     failure — a missing or unreadable row must not break the flow, only
-    the fields that need it."""
+    the fields that need it.
+
+    INSTANCE-SCOPED (F27) and resolved with the ONE resolver every other
+    OAuth path uses (`api.mcp_endpoints._instance_row_for_owner`): an
+    explicit key matches that row exactly, no key resolves the UNKEYED
+    primary. This used to be an unordered `.first()`, i.e. it could hand the
+    authorize-side client resolution ANY row of the template - which is how a
+    keyed login ended up issued against the primary's client_id while its
+    tokens were stored (correctly, post-F19) on the keyed row. The read and
+    the write must agree on the row.
+
+    No-keyed-fallback (F3) applies here too: an unscoped read for a keyed-only
+    account resolves no row, so the caller fails closed naming the missing
+    field instead of silently riding an instance the caller never addressed.
+    """
+    # Function-local: api.mcp_endpoints imports this module at import time.
+    from api.mcp_endpoints import _instance_row_for_owner
+
+    key = (instance_key or "").strip() or None
     db: Session = SessionLocal()
     try:
-        row = (
-            db.query(UserMCPConfig)
-            .filter(UserMCPConfig.owner_id == user_id,
-                    UserMCPConfig.template_name == template_id)
-            .first()
-        )
+        row = _instance_row_for_owner(db, user_id, template_id, key)
         if not row:
             return {}
         try:
@@ -406,7 +445,8 @@ def _user_creds(user_id: int, template_id: str) -> dict[str, Any]:
         db.close()
 
 
-def complete_config_for_user(template: MCPTemplate, user_id: int) -> dict[str, Any]:
+def complete_config_for_user(template: MCPTemplate, user_id: int,
+                             instance_key: str | None = None) -> dict[str, Any]:
     """The template's OAuth config with the client_id resolved for this user.
 
     Some hosted MCP servers take the client_id per-tenant: the tenant's IT
@@ -418,13 +458,19 @@ def complete_config_for_user(template: MCPTemplate, user_id: int) -> dict[str, A
     discovery templates (discovery_field) resolve their
     authorization server and client from the user's stored URL (see
     _discovery_config_for_user). Otherwise the admin-registered client_id
-    stands. Raises OAuthError when the needed client_id is absent."""
+    stands. Raises OAuthError when the needed client_id is absent.
+
+    ``instance_key`` (F27) picks the ROW the per-user values come from - the
+    authorize URL and the callback must resolve the same instance, so both
+    pass the key the login was started for (the authorize route's
+    ``?instance=``, the state's ``ik``)."""
     cfg = oauth_config(template)
     if not cfg:
         raise OAuthError("Template has no complete OAuth config.")
     discovery_field = str(cfg.get("discovery_field") or "").strip()
     if discovery_field:
-        return _discovery_config_for_user(template, user_id, cfg, discovery_field)
+        return _discovery_config_for_user(template, user_id, cfg, discovery_field,
+                                          instance_key)
     if cfg.get("dcr"):
         # Gateway-registered client (one-time RFC 7591 DCR at boot): the
         # client_id lives in mcp_client_registrations, not in the template
@@ -444,7 +490,7 @@ def complete_config_for_user(template: MCPTemplate, user_id: int) -> dict[str, A
     field = str(cfg.get("client_id_field") or "").strip()
     if not field:
         return cfg
-    client_id = str(_user_creds(user_id, template.id).get(field) or "").strip()
+    client_id = str(_user_creds(user_id, template.id, instance_key).get(field) or "").strip()
     if not client_id:
         raise OAuthError(
             f"This login needs the {field} value your IT admin registered for "
@@ -778,8 +824,11 @@ async def ensure_fresh_token(user: User, template: MCPTemplate,
                            "token_endpoint": as_meta["token_endpoint"],
                            "resource": url}
                     if str(cfg.get("dcr") or "") == "per_user":
+                        # F27: the DCR write-back lands on the SAME row this
+                        # refresh read (and will write), never on a primary row
+                        # manufactured for a keyed-only account.
                         client_id = _resolve_per_user_dcr(
-                            template, user.id, current, as_meta)
+                            template, user.id, current, as_meta, instance_key or None)
                 except OAuthError:
                     client_id = ""
         else:

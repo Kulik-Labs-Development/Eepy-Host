@@ -659,3 +659,287 @@ def test_concurrent_double_callback_is_a_clean_conflict_not_a_500(client, auth_u
     assert "already completed" in second.text
 
     _delete_instance(TEMPLATE_ID, auth_user["username"], "duo")
+
+# ---------------------------------------------------------------------------
+# 13. F27: the OAuth READ path (the authorize URL's own client resolution) is
+#     instance-scoped too. F19 scoped the WRITE (the callback stores the token
+#     blob on the instance's row); the client_id / authorization server /
+#     per-user DCR state were still resolved from an arbitrary row, so a keyed
+#     login could be ISSUED against the primary's OAuth client while its tokens
+#     were stored on the keyed row.
+# ---------------------------------------------------------------------------
+FIELD_ID = "fake-oauth-tpl"
+DISCOVERY_ID = "fake-oauth-disc"
+CLIENT_FIELD = "PER_TENANT_CLIENT_ID"
+DISCOVERY_FIELD = "USER_MCP_URL"
+DISCOVERY_USER_URL = "https://user-host.example/mcp/deadbeefcafe/message"
+DISCOVERY_ISSUER = "https://user-host.example"
+DISCOVERY_REGISTER_URL = "https://auth.example/register"
+DISCOVERY_AS_META = {
+    "issuer": DISCOVERY_ISSUER,
+    "authorization_endpoint": "https://auth.example/oauth",
+    "token_endpoint": "https://auth.example/token",
+    "registration_endpoint": DISCOVERY_REGISTER_URL,
+    "code_challenge_methods_supported": ["S256"],
+}
+
+
+def _permissive_https_guard(monkeypatch) -> None:
+    """Any https endpoint passes the SSRF guard: these tests never DIAL the
+    endpoints they resolve (the authorize URL is a browser redirect) and the
+    registration/discovery HTTP is faked below."""
+    def guard(url):
+        if not str(url).lower().startswith("https://"):
+            raise HTTPException(status_code=400, detail="Upstream host must use https.")
+
+    monkeypatch.setattr(mcp_oauth, "assert_public_upstream", guard)
+    mcp_oauth._guarded_endpoints.clear()
+
+
+class _FakeASResponse:
+    def __init__(self, status_code, payload):
+        self.status_code = status_code
+        self._payload = payload
+
+    def json(self):
+        return self._payload
+
+
+class _FakeASClient:
+    """Stands in for httpx.Client in mcp_oauth: GET = the RFC 8414 metadata of
+    the user's own host, POST = a successful RFC 7591 registration. Records the
+    POST targets (one registration = one provider client)."""
+
+    posts: list[str] = []
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def get(self, url, **kwargs):
+        return _FakeASResponse(200, DISCOVERY_AS_META)
+
+    def post(self, url, **kwargs):
+        _FakeASClient.posts.append(url)
+        return _FakeASResponse(201, {"client_id": "per-user-dcr-client"})
+
+
+def _mk_oauth_template(tid: str, oauth: dict) -> None:
+    """(Re)create a test OAuth template with the given runtime_config.oauth."""
+    from database import SessionLocal
+    from models.mcp_models import MCPTemplate
+
+    db = SessionLocal()
+    try:
+        existing = db.query(MCPTemplate).filter(MCPTemplate.id == tid).first()
+        if existing:
+            db.delete(existing)
+            db.commit()
+        db.add(MCPTemplate(
+            id=tid,
+            name=f"Fake OAuth {tid}",
+            description="Test-only OAuth login template.",
+            config_schema={},
+            runtime="mcp-server",
+            runtime_config={
+                "url": "https://mcp.fake-oauth.example",
+                "endpoint": "/mcp",
+                "env_mapping": {"access_token": "FAKE_OAUTH_TOKEN"},
+                "headers": {"Authorization": "Bearer {{FAKE_OAUTH_TOKEN}}"},
+                "oauth": oauth,
+            },
+            approved_by_admin=True,
+            enabled_global=True,
+        ))
+        db.commit()
+    finally:
+        db.close()
+
+
+def _mk_field_template() -> None:
+    """A per-tenant template: the client_id lives in the user's stored config
+    (the X / Outlook / Google Analytics shape)."""
+    _mk_oauth_template(FIELD_ID, {
+        "authorize_endpoint": "https://auth.fake-oauth.example/authorize",
+        "token_endpoint": "https://auth.fake-oauth.example/token",
+        "client_id_field": CLIENT_FIELD,
+        "scopes": "offline_access",
+        "auth_label": "FakeOAuthField",
+    })
+
+
+def _mk_discovery_template() -> None:
+    """A per-user authorization-server template: no static endpoints, the
+    client comes from a per-user RFC 7591 DCR (the Zoho shape)."""
+    _mk_oauth_template(DISCOVERY_ID, {
+        "discovery_field": DISCOVERY_FIELD,
+        "dcr": "per_user",
+        "scopes": "",
+        "auth_label": "FakeOAuthDiscovery",
+    })
+
+
+def _seed_creds(tid: str, username: str, creds: dict,
+                instance_key: str | None = None) -> None:
+    """Write credentials onto ONE instance's row (the store is a merge)."""
+    mcp_oauth.store_tokens(_load_user(username).id, _load_template(tid), creds, instance_key)
+
+
+def _client_id_of(url: str) -> str:
+    return parse_qs(urlparse(url).query)["client_id"][0]
+
+
+def test_keyed_login_is_issued_against_the_keyed_row_client_id(client, auth_user, monkeypatch):
+    """F27(a): a keyed login's authorize URL carries the KEYED row's client_id.
+
+    The per-tenant OAuth app is per CONNECTION, so resolving it from an
+    arbitrary row (`.first()`) issued the consent under the PRIMARY's app while
+    the tokens were stored (correctly, post-F19) on the keyed row: the provider
+    bound the refresh_token to the other client and every later refresh failed
+    invalid_client - a permanent 409 that reconnect cannot fix.
+    """
+    _permissive_https_guard(monkeypatch)
+    _mk_field_template()
+    _delete_instance(FIELD_ID, auth_user["username"], None)
+    _delete_instance(FIELD_ID, auth_user["username"], "work")
+    _seed_creds(FIELD_ID, auth_user["username"], {CLIENT_FIELD: "app-A"})
+    _seed_creds(FIELD_ID, auth_user["username"], {CLIENT_FIELD: "app-B"}, "work")
+
+    template = _load_template(FIELD_ID)
+    user = _load_user(auth_user["username"])
+
+    keyed_url = mcp_oauth.build_authorize_url(template, user.id, "http://testserver", "work")
+    assert _client_id_of(keyed_url) == "app-B", keyed_url
+    assert mcp_oauth.decode_state(parse_qs(urlparse(keyed_url).query)["state"][0])["ik"] == "work"
+    # The unkeyed login still resolves the primary's app.
+    assert _client_id_of(mcp_oauth.build_authorize_url(template, user.id, "http://testserver")) \
+        == "app-A"
+
+
+def test_keyed_per_user_dcr_login_keeps_exactly_one_row(client, auth_user, monkeypatch):
+    """F27(b): a Zoho-style per-user DCR login writes its registration state
+    back to the KEYED row.
+
+    Unkeyed, the internal store_tokens resolved the UNKEYED row only, found
+    none for a keyed-only account, and the INSERT branch manufactured a
+    PHANTOM primary row holding nothing but the DCR fields (an extra card with
+    no token and no MCP URL) - while the keyed row still carried no DCR
+    client_id, so every refresh re-registered a fresh provider client.
+    """
+    from utils.crypto import decrypt_credentials
+
+    _permissive_https_guard(monkeypatch)
+    _mk_discovery_template()
+    _delete_instance(DISCOVERY_ID, auth_user["username"], None)
+    _delete_instance(DISCOVERY_ID, auth_user["username"], "work")
+    _seed_creds(DISCOVERY_ID, auth_user["username"], {DISCOVERY_FIELD: DISCOVERY_USER_URL},
+                "work")
+    _FakeASClient.posts = []
+    monkeypatch.setattr(mcp_oauth.httpx, "Client", _FakeASClient)
+
+    template = _load_template(DISCOVERY_ID)
+    user = _load_user(auth_user["username"])
+    cfg = mcp_oauth.complete_config_for_user(template, user.id, "work")
+    assert cfg["client_id"] == "per-user-dcr-client"
+    assert cfg["resource"] == DISCOVERY_USER_URL
+    assert cfg["token_endpoint"] == DISCOVERY_AS_META["token_endpoint"]
+    assert _FakeASClient.posts == [DISCOVERY_REGISTER_URL]
+
+    rows = _rows_by_instance(DISCOVERY_ID, auth_user["username"])
+    assert set(rows) == {"work"}, f"a phantom primary row was manufactured: {sorted(rows)}"
+    blob = decrypt_credentials(rows["work"])
+    assert blob[f"{DISCOVERY_ID}_dcr_client_id"] == "per-user-dcr-client"
+    assert blob[f"{DISCOVERY_ID}_dcr_issuer"] == DISCOVERY_ISSUER
+
+    # A second login for the SAME instance reuses the stored client: zero
+    # further registrations, and still no primary row.
+    again = mcp_oauth.complete_config_for_user(_load_template(DISCOVERY_ID), user.id, "work")
+    assert again["client_id"] == "per-user-dcr-client"
+    assert _FakeASClient.posts == [DISCOVERY_REGISTER_URL]
+    assert set(_rows_by_instance(DISCOVERY_ID, auth_user["username"])) == {"work"}
+
+
+def test_unkeyed_resolution_unchanged_and_never_rides_a_keyed_row(client, auth_user, monkeypatch):
+    """F27(c): the unkeyed flow is unchanged, and an UNSCOPED read of a
+    keyed-only account fails closed.
+
+    (a) One unkeyed row: the resolver returns it and the URL carries its
+        client_id - byte-identical to the pre-F27 behavior for the flow that
+        existed before multi-instance.
+    (b) A keyed-only account, unscoped: the shared resolver has NO keyed
+        fallback (F3), so the login fails closed naming the field instead of
+        issuing against an instance the caller never addressed - and cannot
+        store a token-only blob on a fresh primary row alongside it.
+    """
+    _permissive_https_guard(monkeypatch)
+    _mk_field_template()
+    _delete_instance(FIELD_ID, auth_user["username"], None)
+    _delete_instance(FIELD_ID, auth_user["username"], "work")
+
+    template = _load_template(FIELD_ID)
+    user = _load_user(auth_user["username"])
+
+    # (a) the unkeyed flow.
+    _seed_creds(FIELD_ID, auth_user["username"], {CLIENT_FIELD: "app-A"})
+    unkeyed = mcp_oauth.build_authorize_url(template, user.id, "http://testserver")
+    assert _client_id_of(unkeyed) == "app-A"
+    assert mcp_oauth.decode_state(parse_qs(urlparse(unkeyed).query)["state"][0])["ik"] == ""
+
+    # (b) keyed-only account: unscoped resolves nothing, keyed still resolves.
+    _delete_instance(FIELD_ID, auth_user["username"], None)
+    _seed_creds(FIELD_ID, auth_user["username"], {CLIENT_FIELD: "app-B"}, "work")
+    with pytest.raises(mcp_oauth.OAuthError) as exc:
+        mcp_oauth.complete_config_for_user(template, user.id)
+    assert CLIENT_FIELD in str(exc.value)
+    assert mcp_oauth.complete_config_for_user(template, user.id, "work")["client_id"] == "app-B"
+    assert set(_rows_by_instance(FIELD_ID, auth_user["username"])) == {"work"}
+
+
+def test_callback_resolves_the_client_from_the_states_instance(client, auth_user, monkeypatch):
+    """F27: the PUBLIC callback resolves the same instance the state names -
+    the code exchange must present the client_id the authorize URL was built
+    from, or the provider rejects the exchange. (The exchange is faked: this
+    test pins the resolution + the write, not the network.)"""
+    from utils.crypto import decrypt_credentials
+
+    _permissive_https_guard(monkeypatch)
+    _mk_field_template()
+    _delete_instance(FIELD_ID, auth_user["username"], None)
+    _delete_instance(FIELD_ID, auth_user["username"], "work")
+    _seed_creds(FIELD_ID, auth_user["username"], {CLIENT_FIELD: "app-B"}, "work")
+
+    resolved: list = []
+    real = mcp_oauth.complete_config_for_user
+
+    def spy(template, user_id, instance_key=None):
+        resolved.append(instance_key)
+        return real(template, user_id, instance_key)
+
+    monkeypatch.setattr(mcp_oauth, "complete_config_for_user", spy)
+    monkeypatch.setattr(
+        mcp_oauth, "exchange_code",
+        lambda cfg, code, code_verifier, redirect_uri: {
+            "access_token": "tok-keyed", "refresh_token": "rtok-keyed", "expires_in": 3600})
+
+    template = _load_template(FIELD_ID)
+    user = _load_user(auth_user["username"])
+    state = parse_qs(urlparse(mcp_oauth.build_authorize_url(
+        template, user.id, "http://testserver", "work")).query)["state"][0]
+    resolved.clear()  # the authorize URL above resolved too; watch the callback
+
+    r = client.get(f"/api/mcp/oauth/callback?code={GOOD_CODE}&state={state}")
+    assert r.status_code == 200, r.text
+    assert "Connected" in r.text
+    # The resolution the exchange ran with is the state's instance ...
+    assert resolved == ["work"], resolved
+    # ... and the tokens landed on that same row, merged over its client_id.
+    rows = _rows_by_instance(FIELD_ID, auth_user["username"])
+    assert set(rows) == {"work"}, rows
+    blob = decrypt_credentials(rows["work"])
+    assert blob["access_token"] == "tok-keyed"
+    assert blob[CLIENT_FIELD] == "app-B"

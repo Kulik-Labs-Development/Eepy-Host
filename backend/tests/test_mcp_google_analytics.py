@@ -133,7 +133,8 @@ def test_google_analytics_authorize_url_pkce_and_readonly_scope(client, monkeypa
     monkeypatch.setattr(mcp_oauth, "assert_public_upstream", guard)
     mcp_oauth._guarded_endpoints.clear()
     monkeypatch.setattr(
-        mcp_oauth, "_user_creds", lambda user_id, tid: {CLIENT_FIELD: "test-google-client-id"}
+        mcp_oauth, "_user_creds",
+        lambda user_id, tid, instance_key=None: {CLIENT_FIELD: "test-google-client-id"}
     )
 
     t = _template()
