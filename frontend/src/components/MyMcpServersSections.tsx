@@ -480,28 +480,6 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
                   ? ` \u00b7 last used ${new Date(cfg.last_used_at).toLocaleDateString()}`
                   : ' \u00b7 never used'}
               </p>
-              <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
-                <span className={`chip ${style.chip}`}>
-                  <span className={`led ${style.led}`} />
-                  {style.label}
-                </span>
-                <span
-                  className="chip chip-lilac"
-                  title={
-                    narrower
-                      ? `This connection captured ${capturedCount} tools; the ${officialCount} tools the template advertises are its official capture. Calls to tools missing from your capture return 404 \u2014 run Discover Tools to refresh.`
-                      : 'The tools this connection can call (its captured schema, or the template\u2019s official capture).'
-                  }
-                >
-                  {toolCount} tools{narrower ? ` (${officialCount} official)` : ''}
-                </span>
-                {template?.hosted && <span className="chip">{'hosted \u00b7 no sidecar'}</span>}
-                {discovery && (
-                  <span className={`chip ${discovery.chip}`} title={discovery.title}>
-                    {discovery.label}
-                  </span>
-                )}
-              </div>
             </div>
           </div>
           <div className="flex items-center gap-2 flex-wrap shrink-0 lg:self-start">
@@ -543,6 +521,31 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
               <Trash2 size={16} />
             </button>
           </div>
+        </div>
+
+        {/* Status + tools chips sit at card level so they left-align with the
+            URL row and the stats block instead of indenting under the icon column. */}
+        <div className="mb-3 flex items-center gap-1.5 flex-wrap">
+          <span className={`chip ${style.chip}`}>
+            <span className={`led ${style.led}`} />
+            {style.label}
+          </span>
+          <span
+            className="chip chip-lilac"
+            title={
+              narrower
+                ? `This connection captured ${capturedCount} tools; the ${officialCount} tools the template advertises are its official capture. Calls to tools missing from your capture return 404 — run Discover Tools to refresh.`
+                : 'The tools this connection can call (its captured schema, or the template’s official capture).'
+            }
+          >
+            {toolCount} tools{narrower ? ` (${officialCount} official)` : ''}
+          </span>
+          {template?.hosted && <span className="chip">{'hosted · no sidecar'}</span>}
+          {discovery && (
+            <span className={`chip ${discovery.chip}`} title={discovery.title}>
+              {discovery.label}
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2 min-w-0">
@@ -646,15 +649,12 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
                   {group.template?.name || group.templateId}
                 </span>
                 <span className="chip">{group.rows.length} instances</span>
-                <span className="flex-1" />
-                {newInstanceButton}
               </div>
-            ) : (
-              newInstanceButton && (
-                <div className="flex justify-end mb-3">{newInstanceButton}</div>
-              )
-            )}
+            ) : null}
             <div className="space-y-4">{group.rows.map((cfg) => renderCard(group, cfg))}</div>
+            {newInstanceButton && (
+              <div className="flex justify-end mt-4">{newInstanceButton}</div>
+            )}
           </section>
         );
       })}
