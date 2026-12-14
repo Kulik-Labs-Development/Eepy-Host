@@ -28,6 +28,11 @@ step with the seed census when a template changes class.
 
 ## 2. The Premium ribbon
 
+Decided 12-14: the premium flag doubles as the payment-bypass marker -
+superusers and premium users bypass payment checks when the billing leg is
+wired. No separate bypass column, role or checkbox exists; the billing leg
+calls the is_premium-or-superuser decision and nothing else.
+
 The ribbon is a **label, not a gate**. It marks sidecar integrations (the ones
 we build and run images for); hosted remote MCPs never get it. No tier-based
 access gating ships with it - tiers are a future decision, and when one lands
