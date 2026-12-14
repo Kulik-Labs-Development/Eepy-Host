@@ -59,6 +59,13 @@ newer tag can be an ANCESTOR of the pinned commit — the remarkable/trmm case),
 so a tag-driven "latest" can silently downgrade. Read the commit log between
 refs, not the tag list.
 
+Ebay is HELD at v2.0.11 (gitlink 7561e56): upstream v4.x deleted the HTTP
+transport entirely (stdio-only entrypoint, no bearer middleware to disable),
+so the sidecar's streamable-HTTP contract cannot follow the bump as a
+Dockerfile change; the supergateway-adapter route (the clarity trick) is a
+separate project pending its own research + decision. Bump eBay only when
+that decision lands.
+
 The UI + integration-surface contract (card layout, stats windows, the premium
 ribbon, discovery badges, quick filters) lives in DESIGN.md at the repo root
 and as the wiki's Design Guide page; a beat that changes one updates both in
