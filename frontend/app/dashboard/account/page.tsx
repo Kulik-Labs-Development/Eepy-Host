@@ -358,6 +358,14 @@ export default function AccountPage() {
               </button>
             </header>
 
+            {/* Max 12-13 23:24: the deletion disclaimer - no future billing,
+                billing history wiped for security. The export idea stays
+                internal (future build), not promised in user-facing copy. */}
+            <div className="mb-4 border-2 border-night-line bg-night-deep/40 p-3 font-console text-[12.5px] leading-relaxed text-ink-dim">
+              Deleting your account stops all future billing, and all billing
+              history is wiped with it for your security.
+            </div>
+
             <div className="space-y-4">
               <div className="space-y-2">
                 <label className="label-pixel" htmlFor="delete-account-password">Password</label>

@@ -120,10 +120,27 @@ band is open.
   error result), the marker and the e2e pin move together.
 - Submodule bumps pin by **sha**, never by upstream tag (ancestor tags exist).
 
-## 10. Open design questions (logged, not decided)
+## 10. Decisions logged 12-13 23:24 (Max, #eepy-host) + what is still open
 
-- Premium baseline: per-user tier gating the sidecars vs branding-only label
-  (current ship = label).
-- Quick-filter badge: selected-count vs matching-card count semantics.
-- The active-filter state line on the configured side: veto or keep.
-- Metering retention carve-out for deleted accounts (section 5).
+- Premium ribbon: every MCP server where WE run a sidecar. Label, not a gate;
+  the product-development change rides when it spins up.
+- Billing unit (my pick, flagged to Max): per-call request count keyed
+  (user, template, instance). MCP Responses = telemetry, not billable;
+  errored calls never billed.
+- The active-filter state line on configured cards: KEEP.
+- Account deletion: NO retention carve-out - everything goes with the
+  account. The delete modal carries the disclaimer (no future billing,
+  history wiped for security); an export is a future build and is not
+  promised in user-facing copy.
+
+Still open:
+
+- Quick-filter badge: selected-count vs matching-card count semantics
+  (my call pending a one-word veto: matching-card count, because a badge
+  that disagrees with the visible grid reads as a bug).
+- eBay: HELD at v2.0.11 (see the hold note above). Option B researched in
+  full: per-user auth is FEASIBLE on a pure env path, but the adapter route
+  regresses the working surface (per-request cold start + token exchange),
+  so the recommendation is DO B LATER against a gate list (scope audit,
+  EBAY_MCP_TOOLS trim decision, loud-fail replacement, measured cold-start
+  number). Detail: workspace_temp/eepy-ebay-b-research/RESEARCH.md.
