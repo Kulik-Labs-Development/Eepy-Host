@@ -173,6 +173,10 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
   const [statuses, setStatuses] = useState<Record<number, string>>({});
   const [usage, setUsage] = useState<Record<number, UsageStats>>({});
   const [statsOpen, setStatsOpen] = useState<Record<number, boolean>>({});
+  // The two stat boxes are the handle for the by-day chart: clicking either
+  // expands or collapses it (Max 21:04 - the boxes stay the summary, the chart
+  // is the detail behind them).
+  const [chartOpen, setChartOpen] = useState<Record<number, boolean>>({});
   const [results, setResults] = useState<Record<number, ActionResult>>({});
   const [testingId, setTestingId] = useState<number | null>(null);
   const [discoveringId, setDiscoveringId] = useState<number | null>(null);
@@ -587,23 +591,37 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
           {open && (
             <div className="mt-3">
               <div className="flex gap-3 flex-wrap mb-3">
-                <div className="well pixel-caps p-3 min-w-40 [--cap:theme('colors.eepy.blush')]">
-                  <span className="label-pixel">Eepy API Calls</span>
+                <button
+                  type="button"
+                  onClick={() => setChartOpen((prev) => ({ ...prev, [cfg.id]: !prev[cfg.id] }))}
+                  title="Show calls by day"
+                  className="well pixel-caps p-3 min-w-40 [--cap:theme('colors.eepy.blush')] cursor-pointer text-left"
+                >
+                  <span className="label-pixel">{chartOpen[cfg.id] ? "▾ " : "▸ "}Eepy API Calls</span>
                   <span className="block font-pixel font-bold text-2xl text-eepy-cream leading-tight">
                     {statText(stats?.calls)}
                   </span>
-                </div>
-                <div className="well pixel-caps p-3 min-w-40 [--cap:theme('colors.eepy.blush')]">
-                  <span className="label-pixel">MCP Responses</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChartOpen((prev) => ({ ...prev, [cfg.id]: !prev[cfg.id] }))}
+                  title="Show responses by day"
+                  className="well pixel-caps p-3 min-w-40 [--cap:theme('colors.eepy.blush')] cursor-pointer text-left"
+                >
+                  <span className="label-pixel">{chartOpen[cfg.id] ? "▾ " : "▸ "}MCP Responses</span>
                   <span className="block font-pixel font-bold text-2xl text-eepy-cream leading-tight">
                     {statText(stats?.responses)}
                   </span>
-                </div>
+                </button>
               </div>
-              <span className="label-pixel">API calls (by day)</span>
-              <div className="well pixel-caps p-3 [--cap:theme('colors.eepy.lilac')]">
-                <UsageChart series={stats?.series ?? null} />
-              </div>
+              {chartOpen[cfg.id] && (
+                <>
+                  <span className="label-pixel">API calls (by day)</span>
+                  <div className="well pixel-caps p-3 [--cap:theme('colors.eepy.lilac')]">
+                    <UsageChart series={stats?.series ?? null} />
+                  </div>
+                </>
+              )}
             </div>
           )}
         </div>
