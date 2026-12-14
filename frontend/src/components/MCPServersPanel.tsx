@@ -24,7 +24,6 @@ import {
   Check,
   ShieldCheck,
   Search,
-  Info,
 } from 'lucide-react';
 import { getApiUrl } from '@/lib/api';
 import { Template, authHeaders, templateIcon } from '@/lib/mcp';
@@ -168,11 +167,22 @@ export default function MCPServersPanel({ mode }: Props) {
                   const isConnected = configs.some((c) => c.template_name === template.id);
                   const icon = templateIcon(template.id);
                   const infoHref = `/dashboard/servers/library/${template.id}`;
+                  // Premium = a sidecar of ours runs for this integration (the
+                  // backend's hosted flag is mcp-server WITH a url, so the
+                  // complement is exactly the sidecar class).
+                  const premium = template.runtime === 'mcp-server' && !template.hosted;
                   return (
                     <div
                       key={template.id}
-                      className="panel pixel-caps lift p-4 [--cap:theme('colors.eepy.blush')] hover:border-eepy-blush/60 flex flex-col"
+                      className="panel pixel-caps lift p-4 relative overflow-hidden [--cap:theme('colors.eepy.blush')] hover:border-eepy-blush/60 flex flex-col"
                     >
+                      {premium && (
+                        <div className="absolute top-0 right-0 w-28 h-28 overflow-hidden pointer-events-none" aria-hidden="true">
+                          <div className="absolute top-[18px] right-[-38px] rotate-45 bg-eepy-amber text-night-deep font-pixel text-[10px] font-bold tracking-[0.14em] text-center w-[150px] py-1 shadow-pixel-sm">
+                            Premium
+                          </div>
+                        </div>
+                      )}
                       <div className="flex justify-between items-center mb-3">
                         <Link href={infoHref} className="well relative w-11 h-11 block" aria-label={`${template.name} details`}>
                           {icon ? (
@@ -183,14 +193,9 @@ export default function MCPServersPanel({ mode }: Props) {
                             </span>
                           )}
                         </Link>
-                        <div className="flex items-center gap-1.5">
-                          {template.config_schema?.category && (
-                            <span className="chip">{template.config_schema.category}</span>
-                          )}
-                          <Link href={infoHref} className="btn-icon" title="Integration details">
-                            <Info size={15} />
-                          </Link>
-                        </div>
+                        {template.config_schema?.category && (
+                          <span className="chip">{template.config_schema.category}</span>
+                        )}
                       </div>
                       <Link
                         href={infoHref}
@@ -198,18 +203,23 @@ export default function MCPServersPanel({ mode }: Props) {
                       >
                         {template.name}
                       </Link>
-                      {isConnected ? (
-                        <div className="w-full chip chip-sage justify-center py-2">
-                          <Check size={14} /> Connected
-                        </div>
-                      ) : (
-                        <button
-                          onClick={() => setWizardTemplate(template)}
-                          className="btn btn-blush w-full py-2.5 text-sm"
-                        >
-                          Connect
-                        </button>
-                      )}
+                      <div className="mt-auto flex items-center gap-2 pt-1">
+                        {isConnected ? (
+                          <span className="chip chip-sage justify-center py-2 flex-1">
+                            <Check size={14} /> Connected
+                          </span>
+                        ) : (
+                          <button
+                            onClick={() => setWizardTemplate(template)}
+                            className="btn btn-blush py-2.5 text-sm flex-1"
+                          >
+                            Connect
+                          </button>
+                        )}
+                        <Link href={infoHref} className="btn btn-ghost py-2.5 text-sm flex-1 justify-center">
+                          Info
+                        </Link>
+                      </div>
                     </div>
                   );
                 })}
