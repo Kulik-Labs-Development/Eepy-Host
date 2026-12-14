@@ -24,6 +24,7 @@ interface Props {
   categories: CategoryCount[]; // ordered by live count, then label
   selected: string | null; // full category string; null = All
   total: number; // search results before the category filter (the "All" count)
+  resultCount: number; // cards actually on the grid under search + selected
   onSelect: (category: string | null) => void;
 }
 
@@ -53,7 +54,7 @@ function countClasses(active: boolean): string {
   ].join(' ');
 }
 
-export default function QuickFilters({ categories, selected, total, onSelect }: Props) {
+export default function QuickFilters({ categories, selected, total, resultCount, onSelect }: Props) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -101,9 +102,16 @@ export default function QuickFilters({ categories, selected, total, onSelect }: 
       >
         <Filter size={14} />
         Quick Filters
+        {/* Max 12-13 23:30: the badge reads the MATCHING-CARD count (what the
+            grid shows), not the filter-state count - a number next to a grid
+            you can count should equal what you count. Hidden while no filter
+            is selected. */}
         {activeCount > 0 && (
-          <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 bg-eepy-blush border-2 border-eepy-pink text-night-deep font-pixel font-bold text-[10px] leading-none">
-            {activeCount}
+          <span
+            className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 bg-eepy-blush border-2 border-eepy-pink text-night-deep font-pixel font-bold text-[10px] leading-none"
+            title={`${resultCount} matching cards`}
+          >
+            {resultCount}
           </span>
         )}
       </button>

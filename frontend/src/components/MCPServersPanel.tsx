@@ -189,6 +189,7 @@ export default function MCPServersPanel({ mode }: Props) {
                   categories={categoryCounts}
                   selected={category}
                   total={filteredTemplates.length}
+                  resultCount={visibleTemplates.length}
                   onSelect={setCategory}
                 />
               </div>
