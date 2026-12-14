@@ -287,8 +287,11 @@ export default function AccountPage() {
             </div>
           </div>
 
-          {/* Billing & Payments Placeholder */}
-          <div className="panel pixel-caps p-4 sm:p-6 md:p-8 space-y-6 [--cap:theme('colors.eepy.sage')] relative overflow-hidden">
+          {/* Billing & Payments Placeholder - HIDDEN until the billing leg is
+              wired (Alex 12-14 00:19: display:none while it is not wired).
+              Drop the `hidden` class when Payment Method / Billing History
+              get real endpoints. */}
+          <div className="hidden panel pixel-caps p-4 sm:p-6 md:p-8 space-y-6 [--cap:theme('colors.eepy.sage')] relative overflow-hidden">
             <div className="absolute left-0 top-0 w-1.5 h-full bg-eepy-sage" />
             {/* !mt-0: stripe is child #1 — see Personal section note. */}
             <div className="!mt-0 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 mb-4">
