@@ -106,7 +106,7 @@ def test_outlook_no_platform_credentials(client):
     # No card carries a platform-side (Eepy-owned) Azure app credential: no
     # client id/secret anywhere in a seed, and no mode client-id env. The
     # per-user AZURE_CLIENT_ID field is the user's own config, not a
-    # platform credential (Max 12-08: no universal setting, per user).
+    # platform credential (12-08: no universal setting, per user).
     for tid in (PERSONAL_ID, BUSINESS_ID):
         rc = _template(tid).runtime_config
         assert "client_id" not in (rc.get("oauth") or {})

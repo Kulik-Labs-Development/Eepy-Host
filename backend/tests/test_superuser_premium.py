@@ -1,4 +1,4 @@
-"""Premium flag on an account (Admin Panel merge, Max 12-13 23:45).
+"""Premium flag on an account (Admin Panel merge, 12-13 23:45).
 
 The Admin Panel's "User Directory" and "Per-User Usage History" sections were
 MERGED into one: the directory rows now carry the lifetime usage aggregates,

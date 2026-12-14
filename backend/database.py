@@ -29,7 +29,7 @@ class User(Base):
     hashed_password = Column(String, nullable=False)
     role = Column(Enum(UserRole), default=UserRole.USER, nullable=False)
     total_requests = Column(Integer, default=0, nullable=False)
-    # Premium flag (Admin Panel merge, Max 12-13 23:45): a directory marker a
+    # Premium flag (Admin Panel merge, 12-13 23:45): a directory marker a
     # superuser sets per user from the Admin Panel. It is a LABEL, not a gate -
     # exactly like the library cards' premium ribbon (DESIGN.md section 2) - so
     # no access path reads it. Surfaced on the merged "User Directory and Usage

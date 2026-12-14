@@ -5,7 +5,7 @@ import { Users, Activity, ShieldAlert, RefreshCw, Loader2, Search, ChevronDown, 
 import { getApiUrl } from '@/lib/api';
 import UserUsageDrilldown, { PremiumChip, fmtNum, fmtRate, relAgo } from '@/src/components/UsageHistoryPanel';
 
-// Admin Panel (superuser). Max's 12-13 23:45 beat in the UI Update thread
+// Admin Panel (superuser). The 12-13 23:45 beat in the UI Update thread
 // MERGED the two sections that used to live here — "User Directory" and the
 // separate "Per-User Usage History" table — into ONE section, "User Directory
 // and Usage History":

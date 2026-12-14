@@ -103,7 +103,7 @@ def oauth_base_url() -> str:
     exchange. request.base_url is NOT usable: behind the reverse proxy the
     connection is plain HTTP, so per-request derivation diverges from the
     registered redirect (Mercury rejects it: "Unregistered redirect_uri",
-    Max 10-13). Self-hosted instances override via MCP_OAUTH_BASE_URL."""
+    seen 10-13). Self-hosted instances override via MCP_OAUTH_BASE_URL."""
     return os.environ.get("MCP_OAUTH_BASE_URL", "https://api.eepy.host").rstrip("/")
 
 

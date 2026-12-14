@@ -76,7 +76,7 @@ def test_remarkable_config_schema(client):
 
 
 def test_remarkable_no_local_register_flow_in_copy(client):
-    # 12-12 (Max: "that is not going to be acceptable"): the card must never
+    # 12-12 (a local command in the copy was ruled unacceptable): the card must
     # tell the user to run a local command. The register happens server-side;
     # the form takes the one-time code.
     t = _template()

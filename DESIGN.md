@@ -130,11 +130,11 @@ band is open.
   error result), the marker and the e2e pin move together.
 - Submodule bumps pin by **sha**, never by upstream tag (ancestor tags exist).
 
-## 10. Decisions logged 12-13 23:24 (Max, #eepy-host) + what is still open
+## 10. Decisions logged 12-13 23:24 (#eepy-host) + what is still open
 
 - Premium ribbon: every MCP server where WE run a sidecar. Label, not a gate;
   the product-development change rides when it spins up.
-- Billing unit (my pick, flagged to Max): per-call request count keyed
+- Billing unit (my pick, flagged to the product owner): per-call request count keyed
   (user, template, instance). MCP Responses = telemetry, not billable;
   errored calls never billed.
 - The active-filter state line on configured cards: KEEP.

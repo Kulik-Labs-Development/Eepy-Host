@@ -288,7 +288,7 @@ export default function AccountPage() {
           </div>
 
           {/* Billing & Payments Placeholder - HIDDEN until the billing leg is
-              wired (Alex 12-14 00:19: display:none while it is not wired).
+              wired (12-14 00:19: display:none while it is not wired).
               Drop the `hidden` class when Payment Method / Billing History
               get real endpoints. */}
           <div className="hidden panel pixel-caps p-4 sm:p-6 md:p-8 space-y-6 [--cap:theme('colors.eepy.sage')] relative overflow-hidden">
@@ -361,7 +361,7 @@ export default function AccountPage() {
               </button>
             </header>
 
-            {/* Max 12-13 23:24: the deletion disclaimer - no future billing,
+            {/* 12-13 23:24: the deletion disclaimer - no future billing,
                 billing history wiped for security. The export idea stays
                 internal (future build), not promised in user-facing copy. */}
             <div className="mb-4 border-2 border-night-line bg-night-deep/40 p-3 font-console text-[12.5px] leading-relaxed text-ink-dim">

@@ -2,7 +2,7 @@
 
 // Admin Panel — the per-user usage DRILL-DOWN (superuser).
 //
-// Max's 12-13 23:45 beat MERGED the Admin Panel's two sections ("User
+// The 12-13 23:45 beat MERGED the Admin Panel's two sections ("User
 // Directory" + "Per-User Usage History") into ONE section, "User Directory and
 // Usage History": the directory rows now CARRY the immediate usage stats
 // (calls, responses, errors, error rate, last used), so the separate usage

@@ -66,7 +66,7 @@ class McpToolCallLimiter:
             self._buckets.clear()
 
 
-# 120/min per user (Max's call, 11-27 launch pass): agent workflows burst
+# 120/min per user (set on the 11-27 launch pass): agent workflows burst
 # (10-15 rapid calls is normal), three parallel workflows stay well under
 # this, and a runaway loop or a leaked key 429s within a minute.
 mcp_tool_call_limiter = McpToolCallLimiter(

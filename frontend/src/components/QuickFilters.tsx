@@ -7,7 +7,7 @@
 // the current search results, each chip carrying its LIVE count, so the panel
 // says what a click would yield before you click). The band fills the content
 // width and wraps its chips, so it reads as part of the page on desktop and
-// stacks cleanly on mobile (Max's 22:37 note: the old narrow floating popover
+// stacks cleanly on mobile (22:37 note: the old narrow floating popover
 // did not fit the space). Single-select - clicking the active chip goes back
 // to All. Esc and outside-click close it; the grid keeps filtering while the
 // band is open, and the counts recompute from the typed search text.
@@ -102,7 +102,7 @@ export default function QuickFilters({ categories, selected, total, resultCount,
       >
         <Filter size={14} />
         Quick Filters
-        {/* Max 12-13 23:30: the badge reads the MATCHING-CARD count (what the
+        {/* 12-13 23:30: the badge reads the MATCHING-CARD count (what the
             grid shows), not the filter-state count - a number next to a grid
             you can count should equal what you count. Hidden while no filter
             is selected. */}

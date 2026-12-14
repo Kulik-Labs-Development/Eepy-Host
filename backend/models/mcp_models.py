@@ -221,8 +221,8 @@ class MCPTemplateRequest(Base):
 class MCPUsageEvent(Base):
     """EXACT per-call metering row - one row per upstream MCP tool call.
 
-    Billing-grade by design (Max: "retain at least 1 year of data per user",
-    model choice delegated): an exact, non-repudiable record per call, written
+    Billing-grade by design (the retention rule is at least 1 year of data per
+    user, model choice delegated): an exact, non-repudiable record per call, written
     SYNCHRONOUSLY on the request path after the upstream call completes and
     BEFORE the response is returned. There is deliberately no in-process queue
     or batcher - a crash must not lose counts, and the insert (1-2ms) is

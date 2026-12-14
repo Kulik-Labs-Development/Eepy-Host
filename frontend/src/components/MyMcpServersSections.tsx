@@ -120,7 +120,7 @@ function statText(value: number | null | undefined): string {
   return value === null || value === undefined ? '\u2014' : value.toLocaleString('en-US');
 }
 
-// Relative-time helpers for the real per-connection stat boxes (Max 21:23:
+// Relative-time helpers for the real per-connection stat boxes (21:23:
 // fill the small boxes with stats that should actually be used).
 function relAgo(iso?: string | null): string {
   if (!iso) return "never";
@@ -198,7 +198,7 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
   const [usage, setUsage] = useState<Record<number, UsageStats>>({});
   const [statsOpen, setStatsOpen] = useState<Record<number, boolean>>({});
   // The two stat boxes are the handle for the by-day chart: clicking either
-  // expands or collapses it (Max 21:04 - the boxes stay the summary, the chart
+  // expands or collapses it (21:04 - the boxes stay the summary, the chart
   // is the detail behind them).
   const [chartOpen, setChartOpen] = useState<Record<number, boolean>>({});
   const [results, setResults] = useState<Record<number, ActionResult>>({});

@@ -364,7 +364,7 @@ docker container in production), short-lived and idle-reaped.
   test = `test_connection` (read-only GET /api/v1/companies). Local-dev
   (subprocess) path: Node 18+ on PATH + one-time
   `npm ci && npm run build` in the submodule.
- - ElevenLabs Agents MCP Support (card name per Max 12-01; template id elevenlabs) is Template #17, the first **CIMD (client ID metadata
+ - ElevenLabs Agents MCP Support (card name per the 12-01 ruling; template id elevenlabs) is Template #17, the first **CIMD (client ID metadata
   document)** hosted OAuth integration: ElevenLabs' own hosted remote MCP
   (api.elevenlabs.io, streamable HTTP at /v1/mcp) — no sidecar, no
   submodule, no upstream repo (the docs page is the repo_url). The
@@ -418,7 +418,7 @@ docker container in production), short-lived and idle-reaped.
   password — it identifies the server, treat it like a password,
   regenerate there to rotate). Seed endpoint = the explicit "" (no /mcp
   suffix — the bridge's empty-endpoint handling). Live probes 12-01
-  (sanctioned, Max's own test deployment): the URL 401s with RFC 9728
+  (sanctioned, run against an internal test deployment): the URL 401s with RFC 9728
   resource_metadata whose authorization_servers is the USER'S OWN HOST,
   so the oauth section uses discovery_field = ZOHO_MCP_URL (the
   authorize/token/registration endpoints come from that host's RFC 8414
@@ -538,7 +538,7 @@ docker container in production), short-lived and idle-reaped.
   remarkable_status (read-only). Subprocess dev path NOT wired (image-only) -
   the upstream pins mcp>=2.3.0,<3.0.0 while the backend interpreter carries
   mcp 1.29.0. Tests: backend/tests/test_mcp_remarkable.py.
- - Outlook is Template #26, TWO cards sharing ONE image: `outlook_personal` (personal Microsoft accounts), `outlook_business` (work or school, per-user BYO app registration; 12-10, Max: the third `outlook_business_employee` card - the same per-user mechanism with org-app client-ID help text - was deleted, so the two cards keep the Microsoft verbiage). The client id is per-user config in the eepy UI only (AZURE_CLIENT_ID -> env_mapping -> OUTLOOK_MCP_BUSINESS_CLIENT_ID, the business card's mechanism): no universal/platform setting, no tenancy env, no Eepy app registration (Max + Alex 12-08: connections are self-serve per user - no env/superuser config channel, and no cross-auth: delegated scopes + per-user device code + per-user encrypted token, so each user only ever reaches their own signed-in account), and rides the SAME business-mode sidecar unchanged (the sidecar's OUTLOOK_MCP_BUSINESS_TENANT defaults to "common", so the device code signs in through the user's own org). The cleanroom rebuild of the 12-03 outlook-mcp (github.com/Glitch3dPenguin/microsoft-outlook-mcp, pinned submodule integrations/outlook-mcp @ d7f8cc3) - Python/mcp 2.x, 36 tools across Outlook email, calendar, OneDrive, and the opt-in SharePoint connect (connect-sharepoint-start/-complete), native streamable-HTTP in stateless mode on :8080/mcp (--transport http) - no stdio->HTTP adapter leg (the Google-Analytics posture). Auth is device code INSIDE the sidecar (MSAL): NO gateway oauth section, NO Bearer header, NO generated secrets - each user registers a free Azure app (public client, device-code flow, 3 base delegated Microsoft Graph scopes: Mail.ReadWrite, Calendars.ReadWrite, Files.ReadWrite) and pastes the client ID; SharePoint access is an opt-in elevated connect inside the same server (a second device flow for Sites.Read.All + Sites.Manage.All, Max 12-09 base/elevated split) so the card flow stays the general Work or School one, existing 3-scope tokens keep working, and SharePoint tool calls fail cleanly where the tenant lacks the elevated grant (AZURE_CLIENT_ID -> env_mapping -> OUTLOOK_MCP_PERSONAL_CLIENT_ID / OUTLOOK_MCP_BUSINESS_CLIENT_ID; OUTLOOK_MCP_MODE static env selects the card). The MSAL token cache persists to OUTLOOK_MCP_CACHE_DIR (sidecar-created 0700 dir / 0600 file) so a completed device-code login survives sidecar reaps. integrations/Dockerfile.outlook (repo-root context, python:3.12-slim, non-root appuser uid 10001) builds `eepy-host-outlook` (ONE image, the mode is per-template env). test_tool = check-auth-status. Tests: backend/tests/test_mcp_outlook.py. (12-08: the token cache dir is mounted as a docker NAMED VOLUME eepy-cache-<key12> via the bridge's optional runtime_config cache_dir key, so a completed login survives reaps; optional long_running_tools names tools that ride LONG_CALL_TIMEOUT_S (default 1600s) instead of CALL_TIMEOUT_S, and the reaper (Instance.in_flight) stays off while they run.)
+ - Outlook is Template #26, TWO cards sharing ONE image: `outlook_personal` (personal Microsoft accounts), `outlook_business` (work or school, per-user BYO app registration; 12-10: the third `outlook_business_employee` card - the same per-user mechanism with org-app client-ID help text - was deleted, so the two cards keep the Microsoft verbiage). The client id is per-user config in the eepy UI only (AZURE_CLIENT_ID -> env_mapping -> OUTLOOK_MCP_BUSINESS_CLIENT_ID, the business card's mechanism): no universal/platform setting, no tenancy env, no Eepy app registration (12-08: connections are self-serve per user - no env/superuser config channel, and no cross-auth: delegated scopes + per-user device code + per-user encrypted token, so each user only ever reaches their own signed-in account), and rides the SAME business-mode sidecar unchanged (the sidecar's OUTLOOK_MCP_BUSINESS_TENANT defaults to "common", so the device code signs in through the user's own org). The cleanroom rebuild of the 12-03 outlook-mcp (github.com/Glitch3dPenguin/microsoft-outlook-mcp, pinned submodule integrations/outlook-mcp @ d7f8cc3) - Python/mcp 2.x, 36 tools across Outlook email, calendar, OneDrive, and the opt-in SharePoint connect (connect-sharepoint-start/-complete), native streamable-HTTP in stateless mode on :8080/mcp (--transport http) - no stdio->HTTP adapter leg (the Google-Analytics posture). Auth is device code INSIDE the sidecar (MSAL): NO gateway oauth section, NO Bearer header, NO generated secrets - each user registers a free Azure app (public client, device-code flow, 3 base delegated Microsoft Graph scopes: Mail.ReadWrite, Calendars.ReadWrite, Files.ReadWrite) and pastes the client ID; SharePoint access is an opt-in elevated connect inside the same server (a second device flow for Sites.Read.All + Sites.Manage.All, the 12-09 base/elevated split) so the card flow stays the general Work or School one, existing 3-scope tokens keep working, and SharePoint tool calls fail cleanly where the tenant lacks the elevated grant (AZURE_CLIENT_ID -> env_mapping -> OUTLOOK_MCP_PERSONAL_CLIENT_ID / OUTLOOK_MCP_BUSINESS_CLIENT_ID; OUTLOOK_MCP_MODE static env selects the card). The MSAL token cache persists to OUTLOOK_MCP_CACHE_DIR (sidecar-created 0700 dir / 0600 file) so a completed device-code login survives sidecar reaps. integrations/Dockerfile.outlook (repo-root context, python:3.12-slim, non-root appuser uid 10001) builds `eepy-host-outlook` (ONE image, the mode is per-template env). test_tool = check-auth-status. Tests: backend/tests/test_mcp_outlook.py. (12-08: the token cache dir is mounted as a docker NAMED VOLUME eepy-cache-<key12> via the bridge's optional runtime_config cache_dir key, so a completed login survives reaps; optional long_running_tools names tools that ride LONG_CALL_TIMEOUT_S (default 1600s) instead of CALL_TIMEOUT_S, and the reaper (Instance.in_flight) stays off while they run.)
  - The unified proxy (`/api/mcp/proxy/{template_id}/{tool_name}`) routes by
   template `runtime`: `mcp-server` → generic bridge (`api/mcp_bridge.py`),
   `native` → hardcoded `TEMPLATE_REGISTRY` (HappyFox reference path, kept for
@@ -697,7 +697,7 @@ docker container in production), short-lived and idle-reaped.
     endpoint enforces the role server-side via a dependency; frontend gating
     (`AuthContext.user.role === 'superuser'` — the UserRole StrEnum values are
     lowercase) is cosmetic only — the backend is the source of truth.
-6. **User-facing connections are self-serve, per user** (Max + Alex, 12-08) —
+6. **User-facing connections are self-serve, per user** (decided 12-08) —
    nothing a USER needs to connect is configured via tenancy ENV or
    superuser settings: every connection is entered by that user in the
    eepy UI (per-user fields, encrypted at rest, fully independent per
@@ -928,7 +928,7 @@ source of truth.
   credential — use a non-guessable name, and if it is ever compromised,
   demote the account via `PATCH /superuser/users/{user_id}/role` and
   change the env value. (Pre-launch sweep decision item "keep or
-  document" — Max, 2026-11-27: keep, documented here.)
+  document" — ruled 2026-11-27: keep, documented here.)
 - **Account self-delete (`POST /auth/delete-account`)** — a user can erase
   their own account and EVERY row they own. Guarded three ways: session JWT
   only (`Depends(get_current_user)`, never the `or_key` dependency — a Tool
@@ -1233,7 +1233,7 @@ an oversight — do not "fix" it by converting the routes or queueing the write:
 
 ### Retention, aggregation, and what is NOT counted
 
-- **Retention: raw rows are kept for at least 1 year per user** (Max). Raw rows
+- **Retention: raw rows are kept for at least 1 year per user** (product ruling). Raw rows
   are the source of truth.
 - **No aggregation layer and no pruning job yet.** Nothing deletes; the
   dashboard aggregates at READ time (`GET /config/{template}/usage` counts the

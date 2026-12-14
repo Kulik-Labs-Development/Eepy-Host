@@ -2459,7 +2459,7 @@ def seed_mcp_templates():
     # servers can join), and the console issues a unique per-user MCP
     # URL. The URL is the FULL endpoint, so the seed endpoint is "" (no
     # path suffix - the bridge's per-user {{ZOHO_MCP_URL}} resolution).
-    # Live probes 12-01 (Max's own test deployment, sanctioned): an
+    # Live probes 12-01 (sanctioned internal test deployment): an
     # unauth POST to the URL 401s with RFC 9728 resource_metadata whose
     # authorization_servers is the USER'S OWN HOST (a per-user
     # authorization server, not a static Zoho domain), so the

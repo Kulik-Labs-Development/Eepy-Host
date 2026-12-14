@@ -844,7 +844,7 @@ def _remarkable_register_code(code: str) -> str:
     client consumes it unchanged (load_client_from_token). The one-time code
     is single-use and expires quickly; a bad exchange maps to a 400 with the
     user-facing cause. This is what makes the connect form server-side: the
-    user pastes the code, nothing runs on their own machine (12-12, Max).
+    user pastes the code, nothing runs on their own machine (decided 12-12).
     """
     url = "https://webapp-prod.cloud.remarkable.engineering/token/json/2/device/new"
     body = {"code": code, "deviceDesc": "desktop-linux", "deviceID": str(uuid.uuid4())}
@@ -1061,7 +1061,7 @@ def register_mcp_config(
                     detail="BookStack token must be the combined token_id:token_secret form.",
                 )
     elif body.template_id == "remarkable":
-        # Server-side register (12-12, Max: the local-machine register flow is
+        # Server-side register (12-12: the local-machine register flow is
         # not acceptable for a hosted sidecar): the form field takes the
         # one-time code and the host completes the device exchange, then the
         # derived token flows through the normal Fernet path and reaches the
@@ -1835,7 +1835,7 @@ async def discover_mcp_config_tools(
 # raw rows are the source of truth (retention >= 1 year, no aggregation table,
 # no pruning job yet - see the "Metering" section in AGENTS.md).
 
-# The chart window is FIXED at 30 days (Max: end users never see more). Older
+# The chart window is FIXED at 30 days (end users never see more). Older
 # rows are still counted in the two lifetime totals - only the by-day series is
 # windowed.
 USAGE_WINDOW_DAYS = 30
@@ -1919,7 +1919,7 @@ def _usage_window_start() -> datetime:
     """First day of the fixed USAGE_WINDOW_DAYS stat/chart window (UTC).
 
     ONE source of truth so the counts and the chart can never disagree: the
-    boxes and the series both start here (Max 12-13 21:04: the stats shown on
+    boxes and the series both start here (12-13 21:04: the stats shown on
     the cards always cover a 30-day range; end users never see more).
     """
     today = datetime.now(UTC).date()
@@ -1966,7 +1966,7 @@ def mcp_config_usage(
     """Per-instance usage stats for the dashboard's stats block.
 
     - `calls` / `responses`: counts inside the fixed 30-day window
-      (`responses` = the ones that came back clean). Max 12-13 21:04: the stats
+      (`responses` = the ones that came back clean). 12-13 21:04: the stats
       shown on the cards always cover a 30-day range and end users never see
       more; the raw rows still retain >= 1 year for billing, they are just not
       summed beyond the window here. Read-time aggregation over the raw metering
@@ -2061,7 +2061,7 @@ def _admin_usage_series(db: Session, user_id: int) -> list[int]:
 
     Same UTC calendar-day bucketing as the 30-day `_usage_series` above - the
     end-user window is NOT touched; this is the Admin Panel's own, longer
-    window (Max: superusers see 90 days of history per user).
+    window (superusers see 90 days of history per user).
     """
     today = datetime.now(UTC).date()
     window_start = datetime(today.year, today.month, today.day, tzinfo=UTC) - timedelta(
