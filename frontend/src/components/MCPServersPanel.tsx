@@ -29,6 +29,7 @@ import { getApiUrl } from '@/lib/api';
 import { Template, authHeaders, templateIcon } from '@/lib/mcp';
 import MCPConnectionWizard from '@/src/components/MCPConnectionWizard';
 import MyMcpServersSections, { type MyConfig } from '@/src/components/MyMcpServersSections';
+import QuickFilters, { type CategoryCount } from '@/src/components/QuickFilters';
 
 
 interface Props {
@@ -46,6 +47,9 @@ export default function MCPServersPanel({ mode }: Props) {
   // Search box for the (potentially long) integration library.
   const [search, setSearch] = useState('');
 
+  // Quick Filters (library only): the selected category, null = All. The
+  // chips live behind the Quick Filters button - see QuickFilters.tsx.
+  const [category, setCategory] = useState<string | null>(null);
 
   const filteredTemplates = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -54,6 +58,34 @@ export default function MCPServersPanel({ mode }: Props) {
       [t.name, t.description, t.id, t.config_schema?.category || ''].join(' ').toLowerCase().includes(q)
     );
   }, [templates, search]);
+
+  // One chip per category PRESENT in the search results, ordered by live count
+  // (then label): the panel says what a click would yield before you click.
+  const categoryCounts = useMemo<CategoryCount[]>(() => {
+    const counts = new Map<string, number>();
+    for (const t of filteredTemplates) {
+      const c = t.config_schema?.category;
+      if (c) counts.set(c, (counts.get(c) || 0) + 1);
+    }
+    return Array.from(counts, ([name, count]) => ({ category: name, count })).sort(
+      (a, b) => b.count - a.count || a.category.localeCompare(b.category)
+    );
+  }, [filteredTemplates]);
+
+  // A search that drops the selected category falls back to All (J1).
+  useEffect(() => {
+    if (category && !filteredTemplates.some((t) => t.config_schema?.category === category)) {
+      setCategory(null);
+    }
+  }, [filteredTemplates, category]);
+
+  const visibleTemplates = useMemo(
+    () =>
+      category
+        ? filteredTemplates.filter((t) => t.config_schema?.category === category)
+        : filteredTemplates,
+    [filteredTemplates, category]
+  );
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -139,8 +171,10 @@ export default function MCPServersPanel({ mode }: Props) {
         <>
           {/* Integration Library (browsable catalog, filtered) */}
           <section>
+            {/* Search cluster, LEFT-aligned so the box is not missed, with the
+                Quick Filters trigger beside it (its chip window opens on click). */}
             {templates.length > 0 && (
-              <div className="flex justify-end mb-4">
+              <div className="flex flex-wrap items-start gap-2.5 mb-4">
                 <div className="relative w-full sm:w-72">
                   <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-dim" />
                   <input
@@ -151,19 +185,39 @@ export default function MCPServersPanel({ mode }: Props) {
                     className="input-pixel pl-9 py-2.5 text-sm"
                   />
                 </div>
+                <QuickFilters
+                  categories={categoryCounts}
+                  selected={category}
+                  total={filteredTemplates.length}
+                  onSelect={setCategory}
+                />
+              </div>
+            )}
+            {category && (
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 mb-3 font-console text-[13px] text-ink-dim">
+                <span>
+                  Showing {visibleTemplates.length} of {filteredTemplates.length} in {category}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCategory(null)}
+                  className="font-pixel font-bold text-[11px] text-eepy-blush hover:text-eepy-pink underline"
+                >
+                  Clear filter
+                </button>
               </div>
             )}
             {templates.length === 0 ? (
               <div className="panel p-8 text-center text-ink-dim font-body text-sm italic">
                 No approved integrations yet. Check back soon.
               </div>
-            ) : filteredTemplates.length === 0 ? (
+            ) : visibleTemplates.length === 0 ? (
               <div className="panel p-8 text-center text-ink-dim font-body text-sm italic">
                 No integrations match &ldquo;{search}&rdquo;.
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
-                {filteredTemplates.map((template) => {
+                {visibleTemplates.map((template) => {
                   const icon = templateIcon(template.id);
                   const infoHref = `/dashboard/servers/library/${template.id}`;
                   // Premium = a sidecar of ours runs for this integration (the

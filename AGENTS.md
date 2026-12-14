@@ -543,6 +543,12 @@ docker container in production), short-lived and idle-reaped.
   description, the icon, a Connect button, and the upstream GitHub repo
   (`MCPTemplate.repo_url`, seeded per template) as an author credit /
   code-audit link.
+- Quick Filters (12-13): the library search sits LEFT-aligned, and a "Quick
+  Filters" button (closed by default) opens a chip window over the categories
+  with live counts — single-select, Esc / outside-click closes. An active
+  filter shows one state line under the search row with a Clear filter link,
+  so the filtered grid stays readable with the window closed. Component:
+  `frontend/src/components/QuickFilters.tsx`.
 - **Multi-instance connections (`instance_key`):** a user may connect the SAME
   template more than once (two Portainer servers, a personal + a work Spotify).
   `UserMCPConfig` carries `instance_key` (nullable, normalized lowercase
