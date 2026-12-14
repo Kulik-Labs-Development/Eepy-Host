@@ -2,12 +2,15 @@
 
 // Quick Filters - the library's category facet (design J1, behind a button).
 // The trigger sits with the search cluster and is CLOSED by default so the
-// catalog stays uncluttered: clicking opens the J1 chip window right below it
-// ("All" + one chip per category present in the current search results, each
-// chip carrying its LIVE count, so the panel says what a click would yield
-// before you click). Single-select - clicking the active chip goes back to
-// All. Esc and outside-click close it; the grid keeps filtering while it is
-// open, and the counts recompute from the typed search text.
+// catalog stays uncluttered: clicking opens the chip window as a FULL-WIDTH
+// band in the toolbar's own flow ("All" + one chip per category present in
+// the current search results, each chip carrying its LIVE count, so the panel
+// says what a click would yield before you click). The band fills the content
+// width and wraps its chips, so it reads as part of the page on desktop and
+// stacks cleanly on mobile (Max's 22:37 note: the old narrow floating popover
+// did not fit the space). Single-select - clicking the active chip goes back
+// to All. Esc and outside-click close it; the grid keeps filtering while the
+// band is open, and the counts recompute from the typed search text.
 
 import { useEffect, useRef, useState } from 'react';
 import { Filter } from 'lucide-react';
@@ -81,14 +84,18 @@ export default function QuickFilters({ categories, selected, total, onSelect }: 
   const pick = (category: string) => onSelect(selected === category ? null : category);
 
   return (
-    <div ref={rootRef} className="relative shrink-0">
+    // display:contents lifts the button AND the open band into the toolbar
+    // row's flex flow: the button stays beside the search, the band (w-full)
+    // wraps onto its own full-width line - in-flow, so it never floats over
+    // the cards.
+    <div ref={rootRef} className="contents">
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         aria-haspopup="true"
         title="Filter the library by category"
-        className={`btn btn-ghost px-3 py-2.5 text-[13px] ${
+        className={`btn btn-ghost shrink-0 px-3 py-2.5 text-[13px] ${
           open || activeCount ? 'border-eepy-blush text-ink' : ''
         }`}
       >
@@ -102,7 +109,7 @@ export default function QuickFilters({ categories, selected, total, onSelect }: 
       </button>
 
       {open && (
-        <div className="absolute left-0 top-[calc(100%+10px)] z-50 w-[min(32rem,calc(100vw-2.5rem))] panel pixel-caps p-3 [--cap:theme('colors.eepy.blush')]">
+        <div className="w-full panel pixel-caps p-3 [--cap:theme('colors.eepy.blush')]">
           <div className="flex items-center gap-2 mb-2.5">
             <span className="font-pixel font-bold text-[12.5px] text-ink">Quick Filters</span>
             {activeCount > 0 && (
