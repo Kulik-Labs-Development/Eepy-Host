@@ -619,7 +619,9 @@ docker container in production), short-lived and idle-reaped.
   captured/stale/failed tool-capture badge, proxy URL + copy, live test,
   per-card Discover, edit wizard in instance mode, disconnect) and a stats
   block that is COLLAPSED BY DEFAULT, fed by `GET /config/{template}/usage`
-  (stub nulls until the metering build). Every section carries a "New instance"
+  (real numbers off the metering rows — see "Metering"; the null-tolerant empty
+  state in `UsageChart` is now only for a route that failed). Every section
+  carries a "New instance"
   button (single-row sections included — that is how a second row is born):
   it opens the wizard in instance-CREATE mode (editable instance key, client-
   validated against the server's alphabet; EDIT keeps the key read-only) — and
@@ -728,7 +730,8 @@ docker container in production), short-lived and idle-reaped.
 │   ├── models/
 │   │   └── mcp_models.py     # MCPTemplate, UserMCPConfig, MCPUserToolKey,
 │   │                         #   MCPSidecar (durable sidecar tracking),
-│   │                         #   MCPTemplateRequest
+│   │                         #   MCPTemplateRequest, MCPUsageEvent (metering),
+│   │                         #   MCPClientRegistration
 │   ├── utils/
 │   │   ├── crypto.py         # Fernet encrypt/decrypt (+ SECRET_KEY fallback)
 │   │   └── logging_setup.py  # shared logger config (used across backend)
@@ -828,7 +831,7 @@ All under `/api/mcp` (router prefix in `api/mcp_endpoints.py`):
 | `GET /api/mcp/config/{template_id}/mcp-url?instance=` | Instance-scoped proxy URL (`/inst/{key}` segment for keyed instances) | USER |
 | `POST /api/mcp/config/{template_id}/test?instance=` | Test stored credentials live; the verdict is recorded on the row (`last_error`) | USER / Tool Key |
 | `POST /api/mcp/config/{template_id}/discover?instance=` | Per-user tool discovery: the SAME ephemeral-sidecar tools/list capture the superuser route uses (shared `capture_tools_for_config`), storing the ROW's per-connection capture (`discovered_tools_json`) and returning the `{tool_count, added, removed, changed}` diff against the row's previous capture. Charged on the same per-user budget as the proxy/test; rate-limited 429 when over | USER |
-| `GET /api/mcp/config/{template_id}/usage?instance=` | Per-instance usage stats — **STUB** (`{calls, responses, series}` all null until the metering build counts them) | USER |
+| `GET /api/mcp/config/{template_id}/usage?instance=` | Per-instance usage stats read off the metering rows: `{template_id, instance_key, calls, responses, series}` — `calls` / `responses` are lifetime counts (`responses` = ok only), `series` is calls per day for the last 30 days (zero-filled, oldest → newest). See "Metering" | USER |
 | `GET/POST/PUT /api/mcp/proxy/{template_id}/{tool_name}` | The core proxy: decrypt in memory → call upstream → stream back. ALSO bound at `/api/mcp/{template_id}/{tool_name}` (no `proxy` segment) via `mcp_proxy_alias` so pre-fix Open WebUI spec imports (which call the base-URL + path shape) keep working | USER / Tool Key |
 | `POST /api/mcp/mcp` | The native MCP endpoint (AI Platform connector): streamable-HTTP JSON-RPC (`initialize`, `tools/list`, `tools/call`) served by `api/mcp_stream.py` — per-user tool list, proxy-equivalent calls, `eepy__status` built-in. NOT a FastAPI route (ASGI middleware + SDK session manager); see "Native MCP endpoint" below | USER / Tool Key |
 | `GET /api/mcp/asset/{token}` | Signed asset download proxy (`api/signed_files.py`): verifies an HMAC-SHA256 token (900s TTL) and streams the owner's asset upstream — the generic `{url,size,filename}` download primitive (Immich first consumer); 410 on tampered/expired token | public (token in path) |
@@ -1120,6 +1123,101 @@ tool-server connector, with the identical one-key contract.
   per-user listing, bridge-routed call with decrypted creds, error
   surfacing, `eepy__status`). The test client is a CONTEXT MANAGER in
   `conftest.py` (runs the lifespan → session manager task group + reaper).
+
+## Metering (exact per-call usage rows)
+
+Every upstream MCP tool call is metered as ONE row in `mcp_usage_events`
+(`models/mcp_models.MCPUsageEvent`). This is the billing-grade record behind the
+dashboard's per-instance stats block and any future usage-based pricing.
+
+### Table shape
+
+| Column | Notes |
+|--------|-------|
+| `id` | PK |
+| `user_id` | FK `users.id` **ON DELETE CASCADE** (added to `purge_user_data`) |
+| `config_id` | FK `user_mcp_configs.id` **ON DELETE SET NULL** — the row OUTLIVES the connection |
+| `template_id` | the template id (string ref, like `UserMCPConfig.template_name`) |
+| `instance_key` | normalized; NULL/`''` = the primary instance (the F9 convention) |
+| `tool_name` | the upstream tool name (`upstream_name` after the stream's name remap) |
+| `ok` | upstream answered cleanly (no transport error, not `isError`) |
+| `latency_ms` | wall-clock ms of the **upstream call only** (not auth, not the insert) |
+| `created_at` | when the call completed |
+
+Indexes: `(user_id, template_id, created_at)` — what the usage route aggregates
+over — and `(config_id, created_at)` for per-connection telemetry. Fresh
+installs get the table AND its indexes from `Base.metadata.create_all`; an
+install whose table already exists without them gets them from
+`sync_database_schema()` in `main.py` (`CREATE INDEX IF NOT EXISTS`, the F9
+roll-forward pattern).
+
+### The write paths — one row per call, exactly once
+
+The writer is **`record_usage(db, user, cfg_row, template_id, instance_key,
+tool_name, ok, latency_ms)`** in `api/mcp_endpoints.py`: one insert + commit.
+It is called from THREE places, and each upstream call is metered by exactly one
+of them:
+
+1. `_proxy_mcp_server` — the REST proxy, `runtime=mcp-server` (bridge leg).
+2. `_proxy_native` — the REST proxy, `runtime=native`.
+3. the `tools/call` **bridge leg** in `api/mcp_stream.py` (`_record_stream_usage`,
+   which opens its own session because the ASGI middleware path has no
+   request-scoped one, and resolves the instance row for `config_id`).
+
+**Do not add a fourth write for the stream's native leg** — `_native_call`
+delegates to `_proxy_native`, which meters it (item 2); `_native_call` resolves
+and passes the instance row so that row carries the exact
+`(config_id, instance_key)` instead of defaulting to the primary.
+
+`ok` is `not is_error` for the bridge (`isError` from the upstream), and
+`status_code < 400` for the native runtime (the same line the MCP endpoint draws
+for `isError`). A call that never reached the upstream (unknown tool, no
+connection, a 400 for a missing param) is NOT metered — there is no call to
+bill. A call that DID reach the upstream and failed IS metered with `ok=false`
+(both a `BridgeError` → 502 and an `httpx` transport error record before the
+error is raised/returned), so failures are visible rather than silently dropped.
+
+### The synchronous-exact decision (and why it bends Critical Nuance #5)
+
+The insert is a plain sync `def` called DIRECTLY from the async call paths,
+after the upstream call and before the response is returned. This is the one
+deliberate, measured exception to the event-loop rule (Critical Nuance #5), not
+an oversight — do not "fix" it by converting the routes or queueing the write:
+
+- **Billing exactness:** an in-process queue or a background/batched write can
+  LOSE counts on a crash or a redeploy. A per-call commit cannot.
+- **The cost is noise:** 1-2ms for the insert against a sidecar round trip
+  measured in 100ms+. It does not change the shape of the request's latency.
+- A metering failure is caught, rolled back and logged, and the caller's call
+  still succeeds: billing rows matter, but a broken meter must never break the
+  proxy. (`record_usage` never raises; there is a test for it.)
+
+### Retention, aggregation, and what is NOT counted
+
+- **Retention: raw rows are kept for at least 1 year per user** (Max). Raw rows
+  are the source of truth.
+- **No aggregation layer and no pruning job yet.** Nothing deletes; the
+  dashboard aggregates at READ time (`GET /config/{template}/usage` counts the
+  rows and buckets them by day). Add the pruning/rollup job only when the row
+  count actually forces it, and keep the read path's contract stable.
+- **The chart window is FIXED at 30 days** (`USAGE_WINDOW_DAYS`): `series` is 30
+  zero-filled per-day counts, oldest → newest, last slot = today (UTC calendar
+  days — the same wall clock every other `created_at` uses). `calls` /
+  `responses` are NOT windowed: they are lifetime totals. End users never see
+  more than 30 days of detail.
+- **Usage rows are keyed on (user, template, instance_key), not on `config_id`**,
+  so deleting an instance keeps its history countable and a re-created instance
+  picks it back up. `DELETE /config/{template}` nulls `config_id` on those rows
+  EXPLICITLY (a bulk UPDATE) rather than relying on the declared `ON DELETE SET
+  NULL`, so the behavior holds on every engine, not just FK-enforcing ones.
+- **NOT counted:** sidecar spawns and teardowns, config-management routes
+  (register / list / delete / test / discover), the connection test, tool
+  discovery, the OpenAPI spec fetch, and `eepy__status` (it makes no upstream
+  call). Only real upstream tool calls are metered.
+
+Tests: `backend/tests/test_mcp_metering.py` (one row per call on both surfaces,
+exact instance attribution, `ok=false` on failure, a broken meter never fails the
+call, the 30-slot zero-filled series, deleted-instance rows surviving).
 
 ## How the MCP sidecar bridge works (`backend/api/mcp_bridge.py`)
 
@@ -1444,6 +1542,13 @@ proxies each `tools/call` to `POST /api/mcp/proxy/{template}/{tool}`):
      points. `_spawn_docker`/`_spawn_subprocess` are sync on purpose.
     - Sidecar spawn locks are PER-KEY (`_KEY_LOCKS`), never global: one user's
       first-call docker pull must not serialize every other user's request.
+   - THE ONE DELIBERATE EXCEPTION: the metering insert
+     (`api/mcp_endpoints.record_usage`) is a sync `def` called DIRECTLY from the
+     async proxy paths, post-upstream and pre-response. It is exactness by
+     decision, not an oversight: a queue/background write can lose billing
+     counts on a crash, and 1-2ms is noise against a 100ms+ sidecar round trip.
+     Do not offload it, queue it, or "modernize" the surrounding routes — see
+     "Metering" above for the full rationale.
  6. **Never let a test install uvloop.** `uvicorn.Config(...)` with the
     default `loop="auto"` runs `uvloop.install()` — which replaces the
     PROCESS-WIDE asyncio event-loop policy and never restores it. uvloop's
@@ -1716,8 +1821,9 @@ proxies each `tools/call` to `POST /api/mcp/proxy/{template}/{tool}`):
   DESCRIBE mcp_sidecars;` in psql. (`mcp_sidecars` is normally empty while a
   node is healthy - rows exist only between a sidecar spawn and its teardown,
   plus any the boot sweep has not reconciled yet.)
-- **Monetization telemetry (planned, post-launch):** `last_used_at` + per
-  config request counters for usage-based decisions.
+- **Monetization telemetry:** `last_used_at` (the row's last call) plus the
+  EXACT per-call rows in `mcp_usage_events` — see "Metering" above. Billing /
+  usage-based decisions read the metering rows, not a counter column.
 
 ## Workflow Preferences
 

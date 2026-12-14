@@ -10,7 +10,7 @@ end to end:
   /proxy/{template}/inst/{key}/{tool} shape (that instance's credentials)
 - instance-scoped config routes (mcp-url, prefill, test, discover, usage, status)
 - the per-user discovery route's {tool_count, added, removed, changed} diff
-- the usage stub (nulls until the metering build) and the status states
+- the usage endpoint's real-numbers shape and the status states
 - native MCP stream tool naming + call routing for an additional instance
 """
 
@@ -359,14 +359,24 @@ def test_discover_route_reports_a_diff(client, user_token, instance_template_id)
     assert r3.status_code == 404, r3.text
 
 
-def test_usage_stub_is_null_until_metering(client, user_token, instance_template_id):
+def test_usage_endpoint_reports_real_numbers_for_an_instance(client, user_token, instance_template_id):
+    """The metering build fills this route with real numbers (it used to be a
+    null stub). The contract asserted here is the SHAPE the dashboard stats block
+    renders against: ints, never nulls, and a 30-slot series. The exact counts
+    and the zero-filled window live in tests/test_mcp_metering.py, where the
+    caller's history is known - this module's earlier tests call the instance, so
+    its numbers are deliberately not pinned here."""
     r = client.get(f"/api/mcp/config/{instance_template_id}/usage?instance={INSTANCE}",
                    headers=_h(user_token))
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["template_id"] == instance_template_id
     assert body["instance_key"] == INSTANCE
-    assert body["calls"] is None and body["responses"] is None and body["series"] is None
+    assert isinstance(body["calls"], int) and isinstance(body["responses"], int)
+    assert 0 <= body["responses"] <= body["calls"]
+    assert len(body["series"]) == 30
+    assert all(isinstance(value, int) and value >= 0 for value in body["series"])
+    assert sum(body["series"]) <= body["calls"], "the chart window is inside the lifetime total"
 
 
 def test_status_reports_idle_connected_and_error(client, user_token, instance_template_id):

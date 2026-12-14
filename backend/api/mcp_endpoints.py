@@ -28,8 +28,9 @@ import html
 import json
 import re
 import secrets
+import time
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -37,7 +38,7 @@ from cryptography.fernet import InvalidToken
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -48,7 +49,7 @@ from api import (
 )
 from auth import decode_access_token, verify_password
 from database import SessionLocal, User, get_db
-from models.mcp_models import MCPTemplate, MCPUserToolKey, UserMCPConfig
+from models.mcp_models import MCPTemplate, MCPUsageEvent, MCPUserToolKey, UserMCPConfig
 from utils import rate_limit
 from utils.crypto import decrypt_credentials, decrypt_secret, encrypt_credentials, encrypt_secret
 from utils.logging_setup import logger
@@ -1245,6 +1246,13 @@ def delete_mcp_config(
             mcp_bridge.mark_dead(candidate_key)
     except Exception:
         pass
+    # Metering: the usage rows OUTLIVE the connection (that is the point of the
+    # SET NULL FK - the call happened and stays countable). Null config_id here
+    # explicitly instead of relying on the database's ON DELETE SET NULL: the
+    # declared cascade only fires where FK enforcement is on, and an explicit
+    # UPDATE holds on every engine (including the SQLite test DB).
+    db.query(MCPUsageEvent).filter(MCPUsageEvent.config_id == cfg.id).update(
+        {MCPUsageEvent.config_id: None}, synchronize_session=False)
     db.delete(cfg)
     db.commit()
     others = (
@@ -1819,20 +1827,133 @@ async def discover_mcp_config_tools(
 
 
 # ---------------------------------------------------------------------------
-# Per-instance usage stats (STUB until the metering build)
+# Metering: the EXACT per-call usage record + the per-instance read side
 # ---------------------------------------------------------------------------
-# The dashboard's per-instance stats block renders these three values. They are
-# null until the metering build starts counting per-config API calls / MCP
-# responses (last_used_at is the only usage datum stored today), so the UI shows
-# an em-dash + "usage stats arrive with the metering build" instead of numbers.
-def _usage_stub(template_id: str, cfg_row: UserMCPConfig | None) -> dict[str, Any]:
-    return {
-        "template_id": template_id,
-        "instance_key": (cfg_row.instance_key if cfg_row else None),
-        "calls": None,
-        "responses": None,
-        "series": None,
-    }
+# One row per upstream tool call (models/mcp_models.MCPUsageEvent), written
+# SYNCHRONOUSLY after the upstream call and before the response is returned.
+# The dashboard's per-instance stats block reads the aggregation below; the
+# raw rows are the source of truth (retention >= 1 year, no aggregation table,
+# no pruning job yet - see the "Metering" section in AGENTS.md).
+
+# The chart window is FIXED at 30 days (Max: end users never see more). Older
+# rows are still counted in the two lifetime totals - only the by-day series is
+# windowed.
+USAGE_WINDOW_DAYS = 30
+
+
+def record_usage(db: Session, user: User | None, cfg_row: UserMCPConfig | None,
+                 template_id: str, instance_key: str | None,
+                 tool_name: str, ok: bool, latency_ms: float) -> None:
+    """Meter ONE upstream tool call: a single insert + commit. NEVER raises.
+
+    Plain sync `def` ON PURPOSE, and called directly (no asyncio.to_thread) from
+    the async proxy paths: the insert is the exactness guarantee. A queue or a
+    deferred/background write can lose counts on a crash, and this is a
+    billing-grade record - the ~1-2ms commit is noise against a sidecar round
+    trip measured in 100ms+ (this is the one deliberate, measured exception to
+    Critical Nuance #5; see AGENTS.md > Metering).
+
+    `cfg_row` may be None (the instance was deleted mid-flight, or a caller with
+    no row): the row is still written with a NULL config_id, because the call
+    DID happen. `instance_key` is normalized through the same resolver the rest
+    of the module uses, so the read side can group on it.
+
+    A metering failure is logged and swallowed: billing rows matter, but a
+    broken meter must never break the proxy (the caller's tool call already
+    succeeded by the time this runs).
+    """
+    if user is None:
+        logger.warning("Metering skipped: no caller resolved for %s/%s", template_id, tool_name)
+        return
+    try:
+        db.add(MCPUsageEvent(
+            user_id=user.id,
+            config_id=(cfg_row.id if cfg_row is not None else None),
+            template_id=template_id,
+            instance_key=_query_instance(instance_key),
+            tool_name=tool_name,
+            ok=bool(ok),
+            latency_ms=max(0, int(round(latency_ms))),
+            created_at=datetime.now(UTC),
+        ))
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        logger.warning(
+            "Usage metering failed for user %s / %s / %s (%s) - the call itself succeeded",
+            getattr(user, "id", None), template_id, tool_name, exc.__class__.__name__,
+        )
+
+
+def _usage_instance_filter(instance_key: str | None):
+    """Filter fragment for one instance's usage rows.
+
+    NULL and '' are the SAME primary instance (the F9 convention), so an
+    unscoped read counts both spellings.
+    """
+    if instance_key:
+        return MCPUsageEvent.instance_key == instance_key
+    return or_(MCPUsageEvent.instance_key.is_(None), MCPUsageEvent.instance_key == "")
+
+
+def _as_day(value: Any):
+    """Coerce a grouped `date(created_at)` cell to a date (dialect-safe).
+
+    PostgreSQL hands back a `datetime.date`; SQLite hands back the 'YYYY-MM-DD'
+    string the DATETIME column stored. Tests run on SQLite, production on
+    PostgreSQL, so both shapes are handled here rather than by a dialect branch.
+    """
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str):
+        try:
+            return date.fromisoformat(value[:10])
+        except ValueError:
+            return None
+    return None
+
+
+def _usage_window_start() -> datetime:
+    """First day of the fixed USAGE_WINDOW_DAYS stat/chart window (UTC).
+
+    ONE source of truth so the counts and the chart can never disagree: the
+    boxes and the series both start here (Max 12-13 21:04: the stats shown on
+    the cards always cover a 30-day range; end users never see more).
+    """
+    today = datetime.now(UTC).date()
+    return datetime(today.year, today.month, today.day, tzinfo=UTC) - timedelta(
+        days=USAGE_WINDOW_DAYS - 1)
+
+
+def _usage_series(db: Session, user: User, template_id: str,
+                  instance_key: str | None) -> list[int]:
+    """Calls per day for the last USAGE_WINDOW_DAYS days, oldest -> newest.
+
+    Zero-filled (a day with no calls is a 0, not a missing slot) so the chart's
+    x axis stays 30 slots wide. Day buckets are the stored (UTC) calendar days -
+    the same wall clock every other `created_at` in this schema uses.
+    """
+    today = datetime.now(UTC).date()
+    window_start = _usage_window_start()
+    counts: dict[Any, int] = {}
+    for day, count in (
+        db.query(func.date(MCPUsageEvent.created_at), func.count(MCPUsageEvent.id))
+        .filter(
+            MCPUsageEvent.user_id == user.id,
+            MCPUsageEvent.template_id == template_id,
+            _usage_instance_filter(instance_key),
+            MCPUsageEvent.created_at >= window_start,
+        )
+        .group_by(func.date(MCPUsageEvent.created_at))
+        .all()
+    ):
+        key = _as_day(day)
+        if key is not None:
+            counts[key] = int(count or 0)
+    days = [today - timedelta(days=USAGE_WINDOW_DAYS - 1 - i) for i in range(USAGE_WINDOW_DAYS)]
+    return [counts.get(day, 0) for day in days]
 
 
 @router.get("/config/{template_id}/usage")
@@ -1842,15 +1963,43 @@ def mcp_config_usage(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Per-instance usage stats — STUB ({calls, responses, series} = null).
+    """Per-instance usage stats for the dashboard's stats block.
 
-    No counting is implemented: the metering build fills this in. The shape is
-    stable now so the dashboard (and any client) can render against it.
+    - `calls` / `responses`: counts inside the fixed 30-day window
+      (`responses` = the ones that came back clean). Max 12-13 21:04: the stats
+      shown on the cards always cover a 30-day range and end users never see
+      more; the raw rows still retain >= 1 year for billing, they are just not
+      summed beyond the window here. Read-time aggregation over the raw metering
+      rows - there is no counter column to drift.
+    - `series`: calls per day for the last 30 days, oldest -> newest, zero-filled.
+
+    The rows are keyed on (user, template, instance_key), NOT on config_id, so a
+    connection whose row was deleted still shows its history (the FK is SET
+    NULL precisely so this stays answerable).
     """
     cfg_row = _instance_row(db, current_user, template_id, _query_instance(instance))
     if not cfg_row:
         raise HTTPException(status_code=404, detail="Not found")
-    return _usage_stub(template_id, cfg_row)
+    instance_key = _query_instance(instance)
+    scope = (
+        db.query(MCPUsageEvent)
+        .filter(
+            MCPUsageEvent.user_id == current_user.id,
+            MCPUsageEvent.template_id == template_id,
+            _usage_instance_filter(instance_key),
+        )
+    )
+    window_start = _usage_window_start()
+    return {
+        "template_id": template_id,
+        "instance_key": instance_key,
+        "calls": scope.filter(MCPUsageEvent.created_at >= window_start).count(),
+        "responses": scope.filter(
+            MCPUsageEvent.created_at >= window_start,
+            MCPUsageEvent.ok.is_(True),
+        ).count(),
+        "series": _usage_series(db, current_user, template_id, instance_key),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -2108,17 +2257,31 @@ async def _proxy_mcp_server(db: Session, template: MCPTemplate, user: User,
         user, template, creds, cfg_row.instance_key if cfg_row is not None else None)
     if fresh is not None:
         creds = fresh
+    # Metering: the clock covers the UPSTREAM call only (not the auth/decrypt
+    # dependency work, not the metering insert itself).
+    started = time.perf_counter()
     try:
         data, is_error = await mcp_bridge.bridge_call(user, template, creds, tool_name, params or {})
     except mcp_bridge.BridgeError as exc:
+        # A failed call is still a call: meter it ok=False, then surface the 502.
+        record_usage(db, user, cfg_row, template.id,
+                     cfg_row.instance_key if cfg_row is not None else None,
+                     tool_name, False, (time.perf_counter() - started) * 1000)
         raise HTTPException(status_code=502, detail=f"Sidecar call failed: {exc}") from exc
+    latency_ms = (time.perf_counter() - started) * 1000
 
     # F7: bump the row that SERVED the call (the resolved instance row).
     await asyncio.to_thread(_mark_used, db, cfg_row)  # sync DB commit off the loop
-    return {"status_code": 200 if not is_error else 502,
-            "tool": tool_name,
-            "data": data,
-            "is_error": is_error}
+    response = {"status_code": 200 if not is_error else 502,
+                "tool": tool_name,
+                "data": data,
+                "is_error": is_error}
+    # Metering: post-upstream, pre-response, synchronous on purpose (billing
+    # exactness - see AGENTS.md > Metering).
+    record_usage(db, user, cfg_row, template.id,
+                 cfg_row.instance_key if cfg_row is not None else None,
+                 tool_name, not is_error, latency_ms)
+    return response
 
 
 async def _proxy_native(db: Session, template: MCPTemplate, user: User, creds: dict[str, str],
@@ -2146,6 +2309,8 @@ async def _proxy_native(db: Session, template: MCPTemplate, user: User, creds: d
 
     base = _happyfox_base(creds.get("HAPPYFOX_DOMAIN", ""))
     await asyncio.to_thread(assert_public_upstream, base)  # SSRF guard (DNS off-loop)
+    # Metering clock: the upstream HTTP call only.
+    started = time.perf_counter()
     api_key = creds.get("HAPPYFOX_API_KEY", "")
     auth_code = creds.get("HAPPYFOX_AUTH_CODE", "")
 
@@ -2166,7 +2331,12 @@ async def _proxy_native(db: Session, template: MCPTemplate, user: User, creds: d
                 )
     except httpx.HTTPError as exc:
         logger.warning(f"HappyFox proxy {tool_name} network error: {exc.__class__.__name__}")
+        # Metering: the dial failed before any answer - still one call, ok=False.
+        record_usage(db, user, cfg_row, template.id,
+                     cfg_row.instance_key if cfg_row is not None else None,
+                     tool_name, False, (time.perf_counter() - started) * 1000)
         raise HTTPException(status_code=502, detail="Upstream HappyFox request failed.") from exc
+    latency_ms = (time.perf_counter() - started) * 1000
 
     # F7: bump the row that SERVED the call (the resolved instance row).
     await asyncio.to_thread(_mark_used, db, cfg_row)  # sync DB commit off the loop
@@ -2176,7 +2346,13 @@ async def _proxy_native(db: Session, template: MCPTemplate, user: User, creds: d
     except Exception:
         payload = r.text
 
-    return {"status_code": r.status_code, "tool": tool_name, "data": payload}
+    response = {"status_code": r.status_code, "tool": tool_name, "data": payload}
+    # Metering: ok = the upstream answered with a non-error status (the same
+    # line the native MCP endpoint draws for isError).
+    record_usage(db, user, cfg_row, template.id,
+                 cfg_row.instance_key if cfg_row is not None else None,
+                 tool_name, r.status_code < 400, latency_ms)
+    return response
 
 
 # ---------------------------------------------------------------------------

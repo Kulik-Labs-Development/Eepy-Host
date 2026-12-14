@@ -34,6 +34,7 @@ import asyncio
 import hashlib
 import json
 import re
+import time
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
@@ -57,6 +58,7 @@ from api.mcp_endpoints import (
     _load_active_creds,
     _query_instance,
     _resolve_scoped_user,
+    record_usage,
 )
 from database import SessionLocal, User
 from models.mcp_models import MCPTemplate, UserMCPConfig
@@ -288,6 +290,24 @@ def _mark_used_sync(user_id: int, template_id: str, instance: str | None = None)
         db.close()
 
 
+def _record_stream_usage(user: User, template_id: str, instance_key: str | None,
+                         tool_name: str, ok: bool, latency_ms: float) -> None:
+    """Metering hook for the native MCP endpoint (tools/call).
+
+    The ASGI middleware path has no request-scoped FastAPI session, so this
+    opens its own (exactly like _mark_used_sync) and resolves the instance row
+    so the metering row carries the exact config_id. Plain sync `def`, called
+    directly from the async handler on purpose - see
+    api.mcp_endpoints.record_usage for why the insert is synchronous.
+    """
+    db: Session = SessionLocal()
+    try:
+        cfg_row = _instance_row(db, user, template_id, _query_instance(instance_key))
+        record_usage(db, user, cfg_row, template_id, instance_key, tool_name, ok, latency_ms)
+    finally:
+        db.close()
+
+
 def _load_template_creds(user: User, template_id: str,
                          instance: str | None = None) -> tuple[MCPTemplate, dict[str, str], list[dict] | None]:
     """Template + decrypted credentials + the row's per-connection capture (F6)
@@ -381,16 +401,21 @@ def _error_result(message: str) -> types.CallToolResult:
 
 
 async def _native_call(template: MCPTemplate, user: User, creds: dict[str, str],
-                       tool_name: str, params: dict[str, Any]) -> tuple[int, Any]:
+                       tool_name: str, params: dict[str, Any],
+                       instance_key: str | None = None) -> tuple[int, Any]:
     """Native runtime (legacy/reference HappyFox path) - mirrors
     mcp_endpoints._proxy_native with standalone session handling (the ASGI
     middleware path has no FastAPI request-scoped session)."""
     from api.mcp_endpoints import _proxy_native
 
-    # A fresh session, used only by _proxy_native's _mark_used (via to_thread).
+    # A fresh session, used by _proxy_native's _mark_used (via to_thread) and by
+    # its metering insert. The INSTANCE row is resolved here so both carry the
+    # exact (config_id, instance_key): without it a keyed-instance call would
+    # bump - and meter - as if it had hit the primary instance.
     db: Session = SessionLocal()
     try:
-        result = await _proxy_native(db, template, user, creds, tool_name, params)
+        cfg_row = _instance_row(db, user, template.id, _query_instance(instance_key))
+        result = await _proxy_native(db, template, user, creds, tool_name, params, cfg_row)
     finally:
         db.close()
     return result.get("status_code", 502), result.get("data")
@@ -521,11 +546,18 @@ async def _call_tool(name: str, arguments: dict | None) -> types.CallToolResult:
         if known and upstream_name not in known:
             allowed = ", ".join(sorted(known))[:500]
             return _error_result(f"Unknown tool '{tool_name}' for {template_id} (allowed: {allowed}).")
+        # Metering clock: the UPSTREAM call only.
+        started = time.perf_counter()
         try:
             data, is_error = await mcp_bridge.bridge_call(user, template, creds, upstream_name, arguments or {})
         except mcp_bridge.BridgeError as exc:
             logger.warning(f"mcp-stream: {template_id}/{tool_name} bridge error for user {user.username}: {exc}")
+            # A failed call is still a call: meter it ok=False, then surface the
+            # isError result.
+            _record_stream_usage(user, template.id, instance_key, upstream_name, False,
+                                 (time.perf_counter() - started) * 1000)
             return _error_result(f"Sidecar call failed: {exc}")
+        latency_ms = (time.perf_counter() - started) * 1000
         if not is_error and template_id == "immich" and upstream_name == "immich_assets_download_original":
             rewritten = _rewrite_download_original(data, user.id)
             if rewritten is not None:
@@ -533,13 +565,22 @@ async def _call_tool(name: str, arguments: dict | None) -> types.CallToolResult:
         # F7: bump the row that SERVED the call (exact instance resolution).
         await asyncio.to_thread(_mark_used_sync, user.id, template.id, instance_key)
         text = data if isinstance(data, str) else json.dumps(data, default=str, indent=2)
-        if is_error:
-            return _result(text or "(upstream error)", is_error=True)
-        return _result(text or "(no output)")
+        response = (_result(text or "(upstream error)", is_error=True) if is_error
+                    else _result(text or "(no output)"))
+        # Metering: post-upstream, pre-response, synchronous on purpose (this is
+        # the bridge leg only - the native leg below is metered INSIDE
+        # _proxy_native, so it is never counted twice).
+        _record_stream_usage(user, template.id, instance_key, upstream_name,
+                             not is_error, latency_ms)
+        return response
 
     # native runtime (legacy/reference path)
     try:
-        status_code, data = await _native_call(template, user, creds, tool_name, arguments or {})
+        # NOTE (metering): no _record_stream_usage here - _proxy_native meters the
+        # call itself (it is the same runtime the REST proxy uses), and a second
+        # write would double-count every native call.
+        status_code, data = await _native_call(template, user, creds, tool_name,
+                                               arguments or {}, instance_key)
     except HTTPException as exc:
         return _error_result(str(exc.detail))
     await asyncio.to_thread(_mark_used_sync, user.id, template.id, instance_key)

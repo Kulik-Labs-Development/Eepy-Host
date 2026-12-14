@@ -218,6 +218,62 @@ class MCPTemplateRequest(Base):
     updated_at = Column(DateTime, onupdate=_utcnow)
 
 
+class MCPUsageEvent(Base):
+    """EXACT per-call metering row - one row per upstream MCP tool call.
+
+    Billing-grade by design (Max: "retain at least 1 year of data per user",
+    model choice delegated): an exact, non-repudiable record per call, written
+    SYNCHRONOUSLY on the request path after the upstream call completes and
+    BEFORE the response is returned. There is deliberately no in-process queue
+    or batcher - a crash must not lose counts, and the insert (1-2ms) is
+    noise next to a sidecar round trip measured in 100ms+.
+
+    Retention: raw rows are kept >= 365 days and ARE the source of truth; the
+    dashboard aggregates at READ time (see the usage route in
+    api/mcp_endpoints.py). No aggregation table, no pruning job yet.
+
+    `config_id` is SET NULL on instance delete ON PURPOSE: the usage row
+    outlives the connection that produced it (the row keeps its own
+    `template_id` + `instance_key`, so history is still attributable and still
+    visible after a re-connect of the same instance).
+
+    What is NOT counted: sidecar spawns/teardowns, config-management routes
+    (register/list/delete/test/discover), the connection test and tool
+    discovery. Only real upstream tool calls are metered.
+    """
+
+    __tablename__ = 'mcp_usage_events'
+
+    # Indexes: the (user, template, created_at) triple is what the usage route
+    # aggregates over; (config, created_at) serves per-connection telemetry.
+    # Fresh installs get these from create_all (the model); existing installs
+    # get them via sync_database_schema() in main.py (same names,
+    # CREATE INDEX IF NOT EXISTS - the F9 roll-forward pattern).
+    __table_args__ = (
+        Index("ix_mcp_usage_events_user_template_created", "user_id", "template_id", "created_at"),
+        Index("ix_mcp_usage_events_config_created", "config_id", "created_at"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete="CASCADE"), nullable=False)
+    # NULL when the config row was deleted (SET NULL) - the call still happened.
+    config_id = Column(Integer, ForeignKey('user_mcp_configs.id', ondelete="SET NULL"), nullable=True)
+
+    # Denormalized on purpose: the row must stay readable after its config row
+    # is gone, and these two are what the usage route groups by.
+    template_id = Column(String, nullable=False)  # MCPTemplate.id (string ref, like UserMCPConfig)
+    instance_key = Column(String(32), nullable=True)  # normalized; NULL = the primary instance
+
+    # The upstream tool name AS SENT: the REST proxy's path segment already is
+    # the upstream name; the native MCP endpoint records it after its
+    # truncated-name remap, so the value is always the real upstream tool.
+    tool_name = Column(String, nullable=False)
+    ok = Column(Boolean, nullable=False)  # upstream answered cleanly (no transport error, not isError)
+    latency_ms = Column(Integer, nullable=False)  # wall-clock ms of the UPSTREAM call only
+
+    created_at = Column(DateTime, default=_utcnow, nullable=False)
+
+
 class MCPClientRegistration(Base):
     """One-time RFC 7591 Dynamic Client Registration per template (Mercury).
 

@@ -13,8 +13,8 @@
 // pill from /api/mcp/config/status, tool count, hosted marker), actions (live
 // connection test, per-card tool discovery, edit, disconnect), the instance's
 // proxy URL with a copy button, the last action's result, and a stats block
-// that is COLLAPSED BY DEFAULT (fed by the usage route, which reports nulls
-// until the metering build lands).
+// that is COLLAPSED BY DEFAULT (fed by the usage route: metering rows, counts
+// and series both windowed to 30 days).
 //
 // Everything here is instance-scoped: ?instance= on the config routes for keyed
 // instances, and the /inst/{key} segment in the proxy URL it displays. The MCP
@@ -143,13 +143,13 @@ function ageStr(iso?: string | null): string {
 }
 
 // Inline SVG chart (polyline + axis ticks) in the Retro Cozy palette. The
-// series is null until the metering build stores real numbers, so the frame
-// renders a muted empty state instead of a fabricated line.
+// series is null only when the route errors, so the frame renders a muted
+// empty state instead of a fabricated line.
 function UsageChart({ series }: { series: number[] | null }) {
   if (!series || series.length < 2) {
     return (
       <p className="text-ink-dim font-body text-xs text-center py-5">
-        usage stats arrive with the metering build
+        usage stats unavailable right now
       </p>
     );
   }

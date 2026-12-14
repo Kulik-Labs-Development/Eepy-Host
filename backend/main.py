@@ -178,6 +178,24 @@ def sync_database_schema():
                         "WHERE instance_key IS NOT NULL"
                     ))
 
+            # Metering: mcp_usage_events is a NEW table, so a fresh install gets
+            # it (and its indexes) from create_all. This is the roll-forward for
+            # installs where the table already exists WITHOUT those indexes (a
+            # manually created / older-path table): idempotent CREATE INDEX, the
+            # same pattern as the F9 indexes above.
+            usage_table = conn.execute(text(
+                "SELECT 1 FROM information_schema.tables WHERE table_name='mcp_usage_events'"
+            )).fetchone()
+            if usage_table:
+                conn.execute(text(
+                    "CREATE INDEX IF NOT EXISTS ix_mcp_usage_events_user_template_created "
+                    "ON mcp_usage_events (user_id, template_id, created_at)"
+                ))
+                conn.execute(text(
+                    "CREATE INDEX IF NOT EXISTS ix_mcp_usage_events_config_created "
+                    "ON mcp_usage_events (config_id, created_at)"
+                ))
+
             # mcp_user_tool_keys.key_encrypted holds the Fernet token of the
             # plaintext tool key so the owner can re-view it later (password
             # re-entry required). Legacy rows keep NULL (not re-viewable).
@@ -3393,6 +3411,7 @@ def purge_user_data(db: Session, user: User) -> None:
     from models.mcp_models import (
         MCPSidecar,
         MCPTemplateRequest,
+        MCPUsageEvent,
         MCPUserToolKey,
         UserMCPConfig,
     )
@@ -3401,6 +3420,10 @@ def purge_user_data(db: Session, user: User) -> None:
         mcp_bridge.kill_instances_for_user(user.id, cfg.template_name)
     db.query(MCPTemplateRequest).filter(MCPTemplateRequest.requester_id == user.id).delete(synchronize_session=False)
     db.query(MCPSidecar).filter(MCPSidecar.owner_id == user.id).delete(synchronize_session=False)
+    # Metering rows first: their user_id FK is ON DELETE CASCADE, but an explicit
+    # delete is what actually clears them on engines that do not enforce FKs
+    # (and it keeps this helper the ONE place that knows what an account owns).
+    db.query(MCPUsageEvent).filter(MCPUsageEvent.user_id == user.id).delete(synchronize_session=False)
     db.query(MCPUserToolKey).filter(MCPUserToolKey.owner_id == user.id).delete(synchronize_session=False)
     db.query(UserMCPConfig).filter(UserMCPConfig.owner_id == user.id).delete(synchronize_session=False)
     db.delete(user)
