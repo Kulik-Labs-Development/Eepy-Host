@@ -53,7 +53,11 @@ def sync_database_schema():
             required_columns = {
                 "full_name": "VARCHAR",
                 "profile_picture": "TEXT",
-                "total_requests": "INTEGER DEFAULT 0 NOT NULL"
+                "total_requests": "INTEGER DEFAULT 0 NOT NULL",
+                # Premium marker on the merged Admin Panel directory rows
+                # (label, not a gate - DESIGN.md section 2). DEFAULT FALSE keeps
+                # every pre-existing account a plain user on the roll-forward.
+                "is_premium": "BOOLEAN DEFAULT FALSE NOT NULL",
             }
 
             for col, col_type in required_columns.items():
@@ -3784,6 +3788,32 @@ def update_user_role(user_id: int, role: str, superuser: User = Depends(get_supe
     db.commit()
     logger.info(f"Superuser {superuser.username} updated user {user.username} role to {role}")
     return {"message": f"User {user.username} role updated to {role}"}
+
+# ---------------------------------------------------------------------------
+# Superuser: the premium flag on an account. A LABEL, not a gate (the same
+# posture as the library cards' premium ribbon, DESIGN.md section 2) - nothing
+# in an access path reads it. It rides the Admin Panel's merged "User Directory
+# and Usage History" section: the chip on the directory row + the toggle inside
+# the usage drill-down. The body is OPTIONAL and means "set premium" (so a
+# bare curl works); the drill-down toggle always sends the wanted state
+# explicitly, so the route never blind-flips.
+# Plain sync def: the write runs in the threadpool (Critical Nuance #5).
+# ---------------------------------------------------------------------------
+class PremiumFlagIn(BaseModel):
+    is_premium: bool = True
+
+@app.post("/superuser/users/{user_id}/premium")
+def set_user_premium(user_id: int, body: PremiumFlagIn | None = None, superuser: User = Depends(get_superuser), db: Session = Depends(get_db)):
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    user.is_premium = True if body is None else bool(body.is_premium)
+    db.commit()
+    db.refresh(user)
+    logger.info(
+        f"Superuser {superuser.username} marked user {user.username} premium={user.is_premium}"
+    )
+    return {"user_id": user.id, "username": user.username, "is_premium": bool(user.is_premium)}
 
 @app.post("/superuser/users/{user_id}/password")
 def reset_user_password(user_id: int, body: PasswordResetIn, superuser: User = Depends(get_superuser), db: Session = Depends(get_db)):

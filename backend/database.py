@@ -2,7 +2,7 @@ import enum
 import os
 from datetime import UTC, datetime
 
-from sqlalchemy import Column, DateTime, Enum, Index, Integer, String, create_engine, func
+from sqlalchemy import Boolean, Column, DateTime, Enum, Index, Integer, String, create_engine, func
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 # Database URL from environment variable (no hardcoded fallback - fail fast if unset)
@@ -29,6 +29,15 @@ class User(Base):
     hashed_password = Column(String, nullable=False)
     role = Column(Enum(UserRole), default=UserRole.USER, nullable=False)
     total_requests = Column(Integer, default=0, nullable=False)
+    # Premium flag (Admin Panel merge, Max 12-13 23:45): a directory marker a
+    # superuser sets per user from the Admin Panel. It is a LABEL, not a gate -
+    # exactly like the library cards' premium ribbon (DESIGN.md section 2) - so
+    # no access path reads it. Surfaced on the merged "User Directory and Usage
+    # History" rows (GET /superuser/usage/users) and flipped by
+    # POST /superuser/users/{user_id}/premium. Existing installs get the column
+    # from sync_database_schema() in main.py (the idempotent ADD COLUMN pattern);
+    # fresh installs get it from the model via create_all.
+    is_premium = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime, default=lambda: datetime.now(UTC))
 
     # Usernames are unique CASE-INSENSITIVELY: the plain unique constraint on

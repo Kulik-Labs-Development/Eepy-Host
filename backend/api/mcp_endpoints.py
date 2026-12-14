@@ -2093,6 +2093,8 @@ def admin_usage_overview(db: Session) -> list[dict]:
       rows (`responses` = ok only; `errors` = calls - responses).
     - `error_rate`: errors / calls as a 0..1 fraction, None when never called.
     - `last_used`: the newest row's created_at (None = never called).
+    - `is_premium`: the account's premium MARKER (users.is_premium) - a label
+      the Admin Panel renders as the gold chip beside the name, never a gate.
 
     Read-time aggregation (one GROUP BY; the (user_id, template_id,
     created_at) index serves it). EVERY user is listed - users without rows
@@ -2124,6 +2126,7 @@ def admin_usage_overview(db: Session) -> list[dict]:
             "errors": calls - responses,
             "error_rate": _error_rate(calls, responses),
             "last_used": _iso_dt(_coerce_dt(row.last_used) if row is not None else None),
+            "is_premium": bool(user.is_premium),
         })
     return out
 
@@ -2198,6 +2201,7 @@ def admin_usage_user_detail(db: Session, user_id: int) -> dict | None:
         "responses": responses,
         "errors": calls - responses,
         "error_rate": _error_rate(calls, responses),
+        "is_premium": bool(user.is_premium),
         "first_used": _iso_dt(_coerce_dt(first_used)),
         "last_used": _iso_dt(_coerce_dt(last_used)),
         "templates": templates,

@@ -865,6 +865,7 @@ All under `/api/mcp` (router prefix in `api/mcp_endpoints.py`):
 | `PATCH /superuser/mcp/templates/{template_id}/runtime` | Register/update a template's sidecar spec (`runtime`, `runtime_config`, approval flags) | SUPERUSER |
 | `GET /superuser/usage/users` | Admin Panel usage table: ONE row per user with LIFETIME aggregates (`calls`, `responses`, `errors`, `error_rate`, `last_used`) read at request time off the `mcp_usage_events` rows; every user is listed (no rows = zeros + `last_used: null`). `admin_usage_overview` in `api/mcp_endpoints.py` | SUPERUSER |
 | `GET /superuser/usage/users/{user_id}` | Admin Panel drill-down for ONE user (404 unknown): lifetime totals + first/last used, per-template breakdown, per-tool top list (`ADMIN_USAGE_TOP_TOOLS`), and the zero-filled `ADMIN_USAGE_WINDOW_DAYS` (90-day) daily calls series. `admin_usage_user_detail` in `api/mcp_endpoints.py` | SUPERUSER |
+| `POST /superuser/users/{user_id}/premium` | Admin Panel premium flag: SET semantics on `users.is_premium` (absent body = true), 404 unknown. The merged "User Directory and Usage History" section renders a gold PREMIUM chip per row from this column; the toggle lives in the drill-down header. Role enforced server-side via `get_superuser`. | SUPERUSER |
 | `GET /api/mcp/openapi.json` | Unified OpenAPI spec of ALL connected tools (Open WebUI import). Paths are `/proxy/{template_id}/{tool_name}` and `servers[0].url` is the base URL `.../api/mcp` — because Open WebUI appends spec paths to the PASTED base URL and ignores `servers[].url`, both compositions must yield the same route. A caller's ADDITIONAL template instances are published at `/proxy/{template_id}/inst/{instance_key}/{tool_name}` with the `{template}__{key}__{tool}` operation id — path segments, never query params, and only for the CALLER (a session JWT or Tool API Key presented on the fetch); an anonymous fetch keeps the primary-only document, so the public spec never publishes another user's instance labels. Served `Cache-Control: no-store` (the body is per-caller on a public route). Also served at `/api/mcp/openapi.json/openapi.json` because Open WebUI auto-appends `/openapi.json` to the pasted URL (users paste the base URL `.../api/mcp`) | public |
 
 **Tool API Keys** are stored as a SHA-256 hash plus a Fernet-encrypted
@@ -1150,6 +1151,17 @@ tool-server connector, with the identical one-key contract.
   per-user listing, bridge-routed call with decrypted creds, error
   surfacing, `eepy__status`). The test client is a CONTEXT MANAGER in
   `conftest.py` (runs the lifespan → session manager task group + reaper).
+
+## Admin Panel merged directory (12-14)
+
+The Admin Panel's User Directory and the per-user usage history are ONE section
+("User Directory and Usage History"): title left, search right of it on the
+same row, every row carrying its immediate stats inline (calls, responses,
+errors, error rate, last-used), and the username is the click target that
+opens the drill-down (totals, per-template, top tools, 90-day chart) inside
+the same section. The premium flag is `users.is_premium` (boolean, default
+false, idempotent column roll-forward) with a superuser-only toggle; the
+visible form is a gold PREMIUM chip in the library-card ribbon language.
 
 ## Metering (exact per-call usage rows)
 

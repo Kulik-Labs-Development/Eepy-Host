@@ -62,6 +62,11 @@ re-purpose the ribbon as a paywall signal without a product decision behind it.
 
 ## 5. Stats block contract
 
+The Admin Panel's directory and usage are ONE merged section (12-14): title
+left, search right of it, immediate stats inline per row, username click opens
+the drill-down in-section; the premium flag is `users.is_premium` rendered as
+a gold PREMIUM chip with a superuser-only toggle in the drill-down header.
+
 - The user-facing card stats are a **30-day window**, collapsed by default,
   with a toggle that survives re-render. Two boxes - Eepy API Calls and MCP
   Responses - click-expand an API-calls-by-day chart inside the same block.

@@ -1,39 +1,32 @@
 'use client';
 
-// Admin Panel — per-user historical usage view (superuser drill-down).
+// Admin Panel — the per-user usage DRILL-DOWN (superuser).
 //
-// TWO views in one panel:
-// 1. The table: one row per user with LIFETIME aggregates (calls, responses,
-//    errors, error rate, last used), fed by GET /superuser/usage/users — the
-//    backend aggregates the raw mcp_usage_events rows at read time (there is
-//    no counter column to drift). Users without rows report zeros.
-// 2. The drill-down (a user row clicked): GET /superuser/usage/users/{id} —
-//    lifetime totals, the per-template breakdown (calls/responses/errors),
-//    the per-tool top list, and a daily calls chart for the last 90 days
-//    (zero-filled, oldest → newest). The 90-day window is the ADMIN window;
-//    the end-user My MCP Servers stats block stays at its fixed 30 days and
-//    is NOT touched here.
+// Max's 12-13 23:45 beat MERGED the Admin Panel's two sections ("User
+// Directory" + "Per-User Usage History") into ONE section, "User Directory and
+// Usage History": the directory rows now CARRY the immediate usage stats
+// (calls, responses, errors, error rate, last used), so the separate usage
+// table is gone. What remains of this component is the drill-down it opened —
+// unchanged in substance: lifetime totals + first/last used, the per-template
+// breakdown (calls/responses/errors), the per-tool top list, and a daily calls
+// chart for the last 90 days (zero-filled, oldest → newest). The 90-day window
+// is the ADMIN window; the end-user My MCP Servers stats block stays at its
+// fixed 30 days and is NOT touched here.
 //
-// Role enforcement is server-side (every /superuser/* route validates the
-// role via a dependency); the superuser-only visibility of the Admin Panel
-// tab is cosmetic.
+// The component is now CONTROLLED: the page owns the directory rows and which
+// user is open (props: userId + onClose); this file only fetches
+// GET /superuser/usage/users/{id} and renders it. It also owns the premium
+// toggle (POST /superuser/users/{id}/premium) and the gold PREMIUM chip that
+// the directory rows render beside the name (exported as PremiumChip).
+//
+// Role enforcement is server-side (every /superuser/* route validates the role
+// via a dependency); the superuser-only visibility of the Admin Panel tab is
+// cosmetic. The premium flag is a LABEL, never a gate (DESIGN.md section 2).
 
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, BarChart3, ChevronRight, History, Loader2, RefreshCw, Users } from 'lucide-react';
+import { ArrowLeft, BarChart3, Crown, Loader2, RefreshCw } from 'lucide-react';
 import { getApiUrl } from '@/lib/api';
 import { authHeaders } from '@/lib/mcp';
-
-interface UsageUserRow {
-  user_id: number;
-  username: string;
-  email: string;
-  role: string;
-  calls: number;
-  responses: number;
-  errors: number;
-  error_rate: number | null;
-  last_used: string | null;
-}
 
 interface UsageTemplateRow {
   template_id: string;
@@ -58,6 +51,7 @@ interface UsageDetail {
   responses: number;
   errors: number;
   error_rate: number | null;
+  is_premium: boolean;
   first_used: string | null;
   last_used: string | null;
   templates: UsageTemplateRow[];
@@ -66,16 +60,18 @@ interface UsageDetail {
   series: number[];
 }
 
-function fmtNum(value: number): string {
+// Shared formatters — the merged directory rows (app/dashboard/organization)
+// render the SAME numbers the drill-down does, so they live here once.
+export function fmtNum(value: number): string {
   return value.toLocaleString('en-US');
 }
 
-function fmtRate(rate: number | null): string {
+export function fmtRate(rate: number | null): string {
   return rate === null ? '\u2014' : `${(rate * 100).toFixed(1)}%`;
 }
 
 // Relative-time helper (same pattern as the per-connection stat boxes).
-function relAgo(iso?: string | null): string {
+export function relAgo(iso?: string | null): string {
   if (!iso) return 'never';
   const d = Date.now() - new Date(iso).getTime();
   if (d < 60000) return 'just now';
@@ -84,6 +80,28 @@ function relAgo(iso?: string | null): string {
   const h = Math.floor(m / 60);
   if (h < 48) return `${h}h ago`;
   return `${Math.floor(h / 24)}d ago`;
+}
+
+// ---------------------------------------------------------------------------
+// The gold PREMIUM chip — the directory row's premium marker.
+//
+// Visual language borrowed straight from the library cards' premium ribbon
+// (MCPServersPanel): a SOLID amber fill with night-deep text, pixel font,
+// wide tracking, hard pixel shadow. It stays a ribbon-colored LABEL (not the
+// outlined `.chip-amber` badge family) so it reads as the same "premium" mark
+// at a glance, but sized down to sit inline beside a username without stealing
+// the row's line height (10px text, 2px border, shadow-pixel-sm).
+// ---------------------------------------------------------------------------
+export function PremiumChip({ className = '' }: { className?: string }) {
+  return (
+    <span
+      title="Premium user"
+      className={`inline-flex items-center gap-1 border-2 border-night-border bg-eepy-amber text-night-deep font-pixel text-[9px] font-bold uppercase tracking-[0.14em] leading-none px-1.5 py-[3px] shadow-pixel-sm ${className}`}
+    >
+      <Crown size={10} className="shrink-0" aria-hidden="true" />
+      Premium
+    </span>
+  );
 }
 
 // Inline SVG chart (polyline + axis ticks) in the Retro Cozy palette — the
@@ -160,44 +178,24 @@ function StatBox({ label, value, tint, cap }: {
   );
 }
 
-export default function UsageHistoryPanel() {
-  const [rows, setRows] = useState<UsageUserRow[] | null>(null);
-  const [listError, setListError] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+interface UserUsageDrilldownProps {
+  userId: number;
+  onClose: () => void;
+  // The page owns the directory rows, so a premium toggle here reports back to
+  // keep the row's chip in step with the drill-down.
+  onPremiumChange?: (userId: number, isPremium: boolean) => void;
+}
 
-  // Drill-down state: the selected user's full history.
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+export default function UserUsageDrilldown({ userId, onClose, onPremiumChange }: UserUsageDrilldownProps) {
   const [detail, setDetail] = useState<UsageDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const [premiumBusy, setPremiumBusy] = useState(false);
+  const [premiumError, setPremiumError] = useState<string | null>(null);
 
-  const loadList = useCallback(async () => {
-    setIsLoading(true);
-    setListError(null);
-    try {
-      const res = await fetch(`${getApiUrl()}/superuser/usage/users`, {
-        headers: authHeaders(),
-        cache: 'no-store',
-      });
-      if (!res.ok) throw new Error(`Failed to load usage history: ${res.status}`);
-      const data = await res.json();
-      setRows(Array.isArray(data) ? data : []);
-    } catch (err: any) {
-      setListError(err?.message ?? 'Failed to load usage history');
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadList();
-  }, [loadList]);
-
-  const openUser = useCallback(async (userId: number) => {
-    setSelectedId(userId);
-    setDetail(null);
-    setDetailError(null);
+  const loadDetail = useCallback(async () => {
     setDetailLoading(true);
+    setDetailError(null);
     try {
       const res = await fetch(`${getApiUrl()}/superuser/usage/users/${userId}`, {
         headers: authHeaders(),
@@ -210,258 +208,197 @@ export default function UsageHistoryPanel() {
     } finally {
       setDetailLoading(false);
     }
-  }, []);
+  }, [userId]);
 
-  const closeUser = useCallback(() => {
-    setSelectedId(null);
-    setDetail(null);
-    setDetailError(null);
-  }, []);
+  useEffect(() => {
+    loadDetail();
+  }, [loadDetail]);
 
-  // ---------------------------------------------------------------------
-  // Drill-down view: ONE user's full history.
-  // ---------------------------------------------------------------------
-  if (selectedId !== null) {
-    return (
-      <div className="panel p-4 sm:p-6 space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <button onClick={closeUser} className="btn btn-ghost px-3 py-1.5 text-xs shrink-0" title="Back to the user list">
-              <ArrowLeft size={14} /> Back
-            </button>
-            <div className="min-w-0">
+  // Premium marker toggle — sends the WANTED state (never a blind flip), so a
+  // double-click cannot invert the flag twice and land back where it started.
+  const togglePremium = useCallback(async () => {
+    if (!detail || premiumBusy) return;
+    const next = !detail.is_premium;
+    setPremiumBusy(true);
+    setPremiumError(null);
+    try {
+      const res = await fetch(`${getApiUrl()}/superuser/users/${userId}/premium`, {
+        method: 'POST',
+        headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+        cache: 'no-store',
+        body: JSON.stringify({ is_premium: next }),
+      });
+      if (!res.ok) throw new Error(`Failed to update the premium flag: ${res.status}`);
+      setDetail((current) => (current ? { ...current, is_premium: next } : current));
+      onPremiumChange?.(userId, next);
+    } catch (err: any) {
+      setPremiumError(err?.message ?? 'Failed to update the premium flag');
+    } finally {
+      setPremiumBusy(false);
+    }
+  }, [detail, premiumBusy, onPremiumChange, userId]);
+
+  return (
+    <div className="panel p-4 sm:p-6 space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <button onClick={onClose} className="btn btn-ghost px-3 py-1.5 text-xs shrink-0" title="Back to the user directory">
+            <ArrowLeft size={14} /> Back
+          </button>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
               <h3 className="font-pixel font-bold text-lg text-ink truncate">
                 {detail?.username ?? 'User history'}
               </h3>
-              <p className="text-ink-dim font-body text-xs truncate">
-                {detail ? detail.email : ''}
-              </p>
+              {detail?.is_premium && <PremiumChip className="shrink-0" />}
             </div>
+            <p className="text-ink-dim font-body text-xs truncate">
+              {detail ? detail.email : ''}
+            </p>
           </div>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          {detail && (
+            <button
+              onClick={togglePremium}
+              disabled={premiumBusy}
+              className={`btn px-3 py-1.5 text-xs ${detail.is_premium ? 'btn-amber' : 'btn-ghost'}`}
+              title={detail.is_premium
+                ? 'Remove the premium marker (a label, it gates nothing)'
+                : 'Mark this user premium (a label, it gates nothing)'}
+            >
+              {premiumBusy ? <Loader2 size={14} className="animate-spin" /> : <Crown size={14} />}
+              {detail.is_premium ? 'Unmark premium' : 'Mark premium'}
+            </button>
+          )}
+          <button onClick={loadDetail} disabled={detailLoading} className="btn-icon" title="Refresh user history">
+            {detailLoading ? <Loader2 size={18} className="animate-spin" /> : <RefreshCw size={18} />}
+          </button>
           {detail && (
             <span className={`chip shrink-0 ${detail.role === 'superuser' ? 'chip-lilac' : 'chip-sage'}`}>
               {detail.role}
             </span>
           )}
         </div>
-
-        {detailError ? (
-          <div className="well p-6 text-center space-y-3">
-            <p className="text-eepy-ember font-body text-sm">{detailError}</p>
-            <button onClick={() => openUser(selectedId)} className="btn btn-ghost px-4 py-2 text-xs">Try Again</button>
-          </div>
-        ) : detailLoading && !detail ? (
-          <div className="p-10 text-center flex flex-col items-center gap-4">
-            <Loader2 size={28} className="text-eepy-blush animate-spin" />
-            <p className="text-ink-faint font-body text-sm italic">Pulling the user&apos;s history from the metering rows...</p>
-          </div>
-        ) : detail ? (
-          <>
-            {/* Lifetime totals — NOT windowed (the raw rows are the source of truth). */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-              <StatBox label="Calls" value={fmtNum(detail.calls)} tint="text-eepy-sage" cap="[--cap:theme('colors.eepy.sage')]" />
-              <StatBox label="Responses" value={fmtNum(detail.responses)} tint="text-eepy-sage" cap="[--cap:theme('colors.eepy.sage')]" />
-              <StatBox label="Errors" value={fmtNum(detail.errors)} tint="text-eepy-ember" cap="[--cap:theme('colors.eepy.ember')]" />
-              <StatBox label="Error rate" value={fmtRate(detail.error_rate)} tint="text-eepy-amber" cap="[--cap:theme('colors.eepy.amber')]" />
-              <StatBox label="First used" value={relAgo(detail.first_used)} tint="text-ink" cap="" />
-              <StatBox label="Last used" value={relAgo(detail.last_used)} tint="text-ink" cap="" />
-            </div>
-
-            {/* Daily calls chart — the ADMIN window (90 days, zero-filled). */}
-            <div className="well p-4">
-              <div className="flex items-center justify-between gap-3 mb-2">
-                <h4 className="font-pixel font-bold text-sm text-ink flex items-center gap-2">
-                  <BarChart3 size={15} className="text-eepy-blush" /> Daily calls
-                </h4>
-                <span className="chip chip-blush">last {detail.window_days} days</span>
-              </div>
-              {detail.calls === 0 ? (
-                <p className="text-ink-dim font-body text-xs text-center py-5">
-                  no metered calls yet — the chart appears after the first tool call
-                </p>
-              ) : (
-                <DailyUsageChart series={detail.series} />
-              )}
-              <p className="text-ink-faint font-body text-[11px] mt-2">
-                Calls per day over the last {detail.window_days} days, zero-filled, oldest → newest.
-                The 30-day stats block on My MCP Servers is a separate window.
-              </p>
-            </div>
-
-            {/* Per-template + per-tool breakdowns. */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div className="card overflow-hidden">
-                <div className="px-4 py-3 border-b-2 border-night-line bg-night-deep/40">
-                  <h4 className="font-pixel font-bold text-sm text-ink">By template</h4>
-                </div>
-                {detail.templates.length === 0 ? (
-                  <p className="text-ink-dim font-body text-xs p-4 italic">no usage yet</p>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left font-body text-sm">
-                      <thead className="bg-night-deep/40 text-ink-dim uppercase text-[10px] font-pixel tracking-widest">
-                        <tr>
-                          <th className="px-4 py-2 font-bold">Template</th>
-                          <th className="px-4 py-2 font-bold text-right">Calls</th>
-                          <th className="px-4 py-2 font-bold text-right">Responses</th>
-                          <th className="px-4 py-2 font-bold text-right">Errors</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-night-line">
-                        {detail.templates.map((t) => (
-                          <tr key={t.template_id}>
-                            <td className="px-4 py-2 font-console text-[13px] text-ink break-all">{t.template_id}</td>
-                            <td className="px-4 py-2 text-right font-console text-[14px] text-eepy-sage">{fmtNum(t.calls)}</td>
-                            <td className="px-4 py-2 text-right font-console text-[14px] text-ink-faint">{fmtNum(t.responses)}</td>
-                            <td className={`px-4 py-2 text-right font-console text-[14px] ${t.errors > 0 ? 'text-eepy-ember' : 'text-ink-dim'}`}>{fmtNum(t.errors)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-
-              <div className="card overflow-hidden">
-                <div className="px-4 py-3 border-b-2 border-night-line bg-night-deep/40">
-                  <h4 className="font-pixel font-bold text-sm text-ink">Top tools</h4>
-                </div>
-                {detail.tools.length === 0 ? (
-                  <p className="text-ink-dim font-body text-xs p-4 italic">no usage yet</p>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left font-body text-sm">
-                      <thead className="bg-night-deep/40 text-ink-dim uppercase text-[10px] font-pixel tracking-widest">
-                        <tr>
-                          <th className="px-4 py-2 font-bold">Tool</th>
-                          <th className="px-4 py-2 font-bold text-right">Calls</th>
-                          <th className="px-4 py-2 font-bold text-right">Responses</th>
-                          <th className="px-4 py-2 font-bold text-right">Errors</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-night-line">
-                        {detail.tools.map((t) => (
-                          <tr key={t.tool_name}>
-                            <td className="px-4 py-2 font-console text-[13px] text-ink break-all">{t.tool_name}</td>
-                            <td className="px-4 py-2 text-right font-console text-[14px] text-eepy-sage">{fmtNum(t.calls)}</td>
-                            <td className="px-4 py-2 text-right font-console text-[14px] text-ink-faint">{fmtNum(t.responses)}</td>
-                            <td className={`px-4 py-2 text-right font-console text-[14px] ${t.errors > 0 ? 'text-eepy-ember' : 'text-ink-dim'}`}>{fmtNum(t.errors)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-            </div>
-          </>
-        ) : null}
-      </div>
-    );
-  }
-
-  // ---------------------------------------------------------------------
-  // Table view: one row per user, LIFETIME aggregates. Click = drill down.
-  // ---------------------------------------------------------------------
-  return (
-    <div className="panel overflow-hidden">
-      <div className="p-4 sm:p-6 border-b-2 border-night-line flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 bg-night-deep/40">
-        <h3 className="font-pixel font-bold text-lg flex items-center gap-2 text-ink shrink-0">
-          <History size={20} className="text-eepy-blush" /> Per-User Usage History
-        </h3>
-        <div className="flex items-center gap-3">
-          <span className="chip chip-sage">
-            <Users size={13} className="shrink-0" />
-            Lifetime totals
-          </span>
-          <button onClick={loadList} disabled={isLoading} className="btn-icon" title="Refresh usage history">
-            {isLoading ? <Loader2 size={18} className="animate-spin" /> : <RefreshCw size={18} />}
-          </button>
-        </div>
       </div>
 
-      {listError ? (
-        <div className="p-12 text-center space-y-4">
-          <p className="text-eepy-ember font-body text-sm">{listError}</p>
-          <button onClick={loadList} className="btn btn-ghost px-4 py-2 text-xs">Try Again</button>
+      {premiumError && (
+        <div className="well p-3 text-center">
+          <p className="text-eepy-ember font-body text-xs">{premiumError}</p>
         </div>
-      ) : isLoading && rows === null ? (
-        <div className="p-12 text-center flex flex-col items-center gap-4">
-          <Loader2 size={32} className="text-eepy-blush animate-spin" />
-          <p className="text-ink-faint font-body text-sm italic">Aggregating the metering rows...</p>
+      )}
+
+      {detailError ? (
+        <div className="well p-6 text-center space-y-3">
+          <p className="text-eepy-ember font-body text-sm">{detailError}</p>
+          <button onClick={loadDetail} className="btn btn-ghost px-4 py-2 text-xs">Try Again</button>
         </div>
-      ) : (
+      ) : detailLoading && !detail ? (
+        <div className="p-10 text-center flex flex-col items-center gap-4">
+          <Loader2 size={28} className="text-eepy-blush animate-spin" />
+          <p className="text-ink-faint font-body text-sm italic">Pulling the user&apos;s history from the metering rows...</p>
+        </div>
+      ) : detail ? (
         <>
-          {/* Desktop table */}
-          <div className="hidden md:block overflow-x-auto">
-            <table className="w-full text-left font-body text-sm">
-              <thead className="bg-night-deep/40 text-ink-dim uppercase text-[11px] font-pixel tracking-widest">
-                <tr>
-                  <th className="px-6 py-4 font-bold">User</th>
-                  <th className="px-6 py-4 font-bold text-right">Calls</th>
-                  <th className="px-6 py-4 font-bold text-right">Responses</th>
-                  <th className="px-6 py-4 font-bold text-right">Errors</th>
-                  <th className="px-6 py-4 font-bold text-right">Error Rate</th>
-                  <th className="px-6 py-4 font-bold text-right">Last Used</th>
-                  <th className="px-2 py-4 w-8"></th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-night-line">
-                {(rows ?? []).map((row) => (
-                  <tr
-                    key={row.user_id}
-                    onClick={() => openUser(row.user_id)}
-                    className="hover:bg-eepy-blush/5 transition-colors cursor-pointer"
-                    title={`View ${row.username}'s full usage history`}
-                  >
-                    <td className="px-6 py-4">
-                      <div className="flex flex-col">
-                        <span className="font-bold text-ink font-pixel text-[13px] tracking-wide">{row.username}</span>
-                        <span className="text-xs text-ink-dim italic truncate max-w-xs">{row.email}</span>
-                      </div>
-                    </td>
-                    <td className="px-6 py-4 text-right font-console text-[16px] text-eepy-sage">{fmtNum(row.calls)}</td>
-                    <td className="px-6 py-4 text-right font-console text-[15px] text-ink-faint">{fmtNum(row.responses)}</td>
-                    <td className={`px-6 py-4 text-right font-console text-[15px] ${row.errors > 0 ? 'text-eepy-ember' : 'text-ink-dim'}`}>{fmtNum(row.errors)}</td>
-                    <td className="px-6 py-4 text-right font-console text-[15px] text-eepy-amber">{fmtRate(row.error_rate)}</td>
-                    <td className="px-6 py-4 text-right font-console text-[13px] text-ink-dim whitespace-nowrap">{relAgo(row.last_used)}</td>
-                    <td className="px-2 py-4 text-ink-dim"><ChevronRight size={16} /></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          {/* Lifetime totals — NOT windowed (the raw rows are the source of truth). */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            <StatBox label="Calls" value={fmtNum(detail.calls)} tint="text-eepy-sage" cap="[--cap:theme('colors.eepy.sage')]" />
+            <StatBox label="Responses" value={fmtNum(detail.responses)} tint="text-eepy-sage" cap="[--cap:theme('colors.eepy.sage')]" />
+            <StatBox label="Errors" value={fmtNum(detail.errors)} tint="text-eepy-ember" cap="[--cap:theme('colors.eepy.ember')]" />
+            <StatBox label="Error rate" value={fmtRate(detail.error_rate)} tint="text-eepy-amber" cap="[--cap:theme('colors.eepy.amber')]" />
+            <StatBox label="First used" value={relAgo(detail.first_used)} tint="text-ink" cap="" />
+            <StatBox label="Last used" value={relAgo(detail.last_used)} tint="text-ink" cap="" />
           </div>
 
-          {/* Mobile card list */}
-          <div className="md:hidden divide-y divide-night-line">
-            {(rows ?? []).length === 0 ? (
-              <div className="p-8 text-center text-ink-dim font-body text-sm italic">No users found.</div>
+          {/* Daily calls chart — the ADMIN window (90 days, zero-filled). */}
+          <div className="well p-4">
+            <div className="flex items-center justify-between gap-3 mb-2">
+              <h4 className="font-pixel font-bold text-sm text-ink flex items-center gap-2">
+                <BarChart3 size={15} className="text-eepy-blush" /> Daily calls
+              </h4>
+              <span className="chip chip-blush">last {detail.window_days} days</span>
+            </div>
+            {detail.calls === 0 ? (
+              <p className="text-ink-dim font-body text-xs text-center py-5">
+                no metered calls yet — the chart appears after the first tool call
+              </p>
             ) : (
-              (rows ?? []).map((row) => (
-                <button
-                  key={row.user_id}
-                  onClick={() => openUser(row.user_id)}
-                  className="w-full text-left p-4 space-y-2 hover:bg-eepy-blush/5 transition-colors cursor-pointer"
-                >
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <span className="font-bold text-ink block truncate font-pixel text-[13px] tracking-wide">{row.username}</span>
-                      <span className="text-xs text-ink-dim italic block truncate">{row.email}</span>
-                    </div>
-                    <ChevronRight size={16} className="text-ink-dim shrink-0" />
-                  </div>
-                  <div className="flex items-center justify-between gap-3 font-console text-[13px]">
-                    <span className="text-eepy-sage">{fmtNum(row.calls)} calls</span>
-                    <span className="text-eepy-ember">{fmtNum(row.errors)} err</span>
-                    <span className="text-eepy-amber">{fmtRate(row.error_rate)}</span>
-                    <span className="text-ink-dim whitespace-nowrap">{relAgo(row.last_used)}</span>
-                  </div>
-                </button>
-              ))
+              <DailyUsageChart series={detail.series} />
             )}
+            <p className="text-ink-faint font-body text-[11px] mt-2">
+              Calls per day over the last {detail.window_days} days, zero-filled, oldest → newest.
+              The 30-day stats block on My MCP Servers is a separate window.
+            </p>
+          </div>
+
+          {/* Per-template + per-tool breakdowns. */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="card overflow-hidden">
+              <div className="px-4 py-3 border-b-2 border-night-line bg-night-deep/40">
+                <h4 className="font-pixel font-bold text-sm text-ink">By template</h4>
+              </div>
+              {detail.templates.length === 0 ? (
+                <p className="text-ink-dim font-body text-xs p-4 italic">no usage yet</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left font-body text-sm">
+                    <thead className="bg-night-deep/40 text-ink-dim uppercase text-[10px] font-pixel tracking-widest">
+                      <tr>
+                        <th className="px-4 py-2 font-bold">Template</th>
+                        <th className="px-4 py-2 font-bold text-right">Calls</th>
+                        <th className="px-4 py-2 font-bold text-right">Responses</th>
+                        <th className="px-4 py-2 font-bold text-right">Errors</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-night-line">
+                      {detail.templates.map((t) => (
+                        <tr key={t.template_id}>
+                          <td className="px-4 py-2 font-console text-[13px] text-ink break-all">{t.template_id}</td>
+                          <td className="px-4 py-2 text-right font-console text-[14px] text-eepy-sage">{fmtNum(t.calls)}</td>
+                          <td className="px-4 py-2 text-right font-console text-[14px] text-ink-faint">{fmtNum(t.responses)}</td>
+                          <td className={`px-4 py-2 text-right font-console text-[14px] ${t.errors > 0 ? 'text-eepy-ember' : 'text-ink-dim'}`}>{fmtNum(t.errors)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <div className="card overflow-hidden">
+              <div className="px-4 py-3 border-b-2 border-night-line bg-night-deep/40">
+                <h4 className="font-pixel font-bold text-sm text-ink">Top tools</h4>
+              </div>
+              {detail.tools.length === 0 ? (
+                <p className="text-ink-dim font-body text-xs p-4 italic">no usage yet</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left font-body text-sm">
+                    <thead className="bg-night-deep/40 text-ink-dim uppercase text-[10px] font-pixel tracking-widest">
+                      <tr>
+                        <th className="px-4 py-2 font-bold">Tool</th>
+                        <th className="px-4 py-2 font-bold text-right">Calls</th>
+                        <th className="px-4 py-2 font-bold text-right">Responses</th>
+                        <th className="px-4 py-2 font-bold text-right">Errors</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-night-line">
+                      {detail.tools.map((t) => (
+                        <tr key={t.tool_name}>
+                          <td className="px-4 py-2 font-console text-[13px] text-ink break-all">{t.tool_name}</td>
+                          <td className="px-4 py-2 text-right font-console text-[14px] text-eepy-sage">{fmtNum(t.calls)}</td>
+                          <td className="px-4 py-2 text-right font-console text-[14px] text-ink-faint">{fmtNum(t.responses)}</td>
+                          <td className={`px-4 py-2 text-right font-console text-[14px] ${t.errors > 0 ? 'text-eepy-ember' : 'text-ink-dim'}`}>{fmtNum(t.errors)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
           </div>
         </>
-      )}
+      ) : null}
     </div>
   );
 }
