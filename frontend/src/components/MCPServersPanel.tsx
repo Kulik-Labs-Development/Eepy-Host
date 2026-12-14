@@ -164,7 +164,6 @@ export default function MCPServersPanel({ mode }: Props) {
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
                 {filteredTemplates.map((template) => {
-                  const isConnected = configs.some((c) => c.template_name === template.id);
                   const icon = templateIcon(template.id);
                   const infoHref = `/dashboard/servers/library/${template.id}`;
                   // Premium = a sidecar of ours runs for this integration (the
@@ -183,8 +182,8 @@ export default function MCPServersPanel({ mode }: Props) {
                           </div>
                         </div>
                       )}
-                      <div className="flex justify-between items-center mb-3">
-                        <Link href={infoHref} className="well relative w-11 h-11 block" aria-label={`${template.name} details`}>
+                      <div className="flex items-center gap-3 mb-2">
+                        <Link href={infoHref} className="well relative w-11 h-11 block shrink-0" aria-label={`${template.name} details`}>
                           {icon ? (
                             <Image src={icon} alt="" fill sizes="44px" className="object-contain" />
                           ) : (
@@ -193,29 +192,23 @@ export default function MCPServersPanel({ mode }: Props) {
                             </span>
                           )}
                         </Link>
-                        {template.config_schema?.category && (
-                          <span className="chip">{template.config_schema.category}</span>
-                        )}
+                        <Link
+                          href={infoHref}
+                          className="font-pixel font-bold text-lg text-eepy-sage hover:text-eepy-pink truncate"
+                        >
+                          {template.name}
+                        </Link>
                       </div>
-                      <Link
-                        href={infoHref}
-                        className="font-pixel font-bold text-lg mb-4 text-eepy-sage hover:text-eepy-pink"
-                      >
-                        {template.name}
-                      </Link>
+                      {template.config_schema?.category && (
+                        <span className="chip mb-3 self-start">{template.config_schema.category}</span>
+                      )}
                       <div className="mt-auto flex items-center gap-2 pt-1">
-                        {isConnected ? (
-                          <span className="chip chip-sage justify-center py-2 flex-1">
-                            <Check size={14} /> Connected
-                          </span>
-                        ) : (
-                          <button
-                            onClick={() => setWizardTemplate(template)}
-                            className="btn btn-blush py-2.5 text-sm flex-1"
-                          >
-                            Connect
-                          </button>
-                        )}
+                        <button
+                          onClick={() => setWizardTemplate(template)}
+                          className="btn btn-blush py-2.5 text-sm flex-1"
+                        >
+                          Connect
+                        </button>
                         <Link href={infoHref} className="btn btn-ghost py-2.5 text-sm flex-1 justify-center">
                           Info
                         </Link>

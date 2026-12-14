@@ -526,6 +526,9 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
         {/* Status + tools chips sit at card level so they left-align with the
             URL row and the stats block instead of indenting under the icon column. */}
         <div className="mb-3 flex items-center gap-1.5 flex-wrap">
+          {template?.config_schema?.category && (
+            <span className="chip">{template.config_schema.category}</span>
+          )}
           <span className={`chip ${style.chip}`}>
             <span className={`led ${style.led}`} />
             {style.label}
