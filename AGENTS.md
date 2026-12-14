@@ -59,8 +59,11 @@ docker container in production), short-lived and idle-reaped.
 
 ## Current State (Phase 5 complete: modular MCP sidecar runtime + native MCP endpoint)
 
-- Unified auth portal + dashboard hub (account, debug console, organization
-  admin tools for superusers, servers).
+- Unified auth portal + dashboard hub (account, debug console, servers, and
+  the superuser-only **Admin Panel** at `/dashboard/organization` — the user
+  directory plus a per-user historical usage view: LIFETIME aggregates off
+  the metering rows, a per-template/per-tool breakdown, and a 90-day daily
+  chart; see "Metering" and "MCP API Surface" below).
 - HappyFox Help Desk is Template #1: seeded at startup in `main.py`
   (`seed_mcp_templates()`, idempotent) with `approved_by_admin=True`, and runs
   on the **modular sidecar runtime** (`runtime=mcp-server`) from the
@@ -755,7 +758,8 @@ docker container in production), short-lived and idle-reaped.
 │   ├── lib/api.ts            # getApiUrl(): *.eepy.host → https://api.eepy.host
 │   ├── lib/mcp.ts            # template icon map, repo-label helper
 │   ├── src/components/       # MCPConnectionWizard, OpenWebUIExportPanel,
-│   │                         #   AIPlatformConnectorPanel
+│   │                         #   AIPlatformConnectorPanel, UsageHistoryPanel
+│   │                         #   (the Admin Panel's per-user usage drill-down)
 │   └── Dockerfile            # frontend image (built by CI)
 ├── deploy/
 │   ├── docker-compose.yml    # db + backend + frontend (no secrets in file)
@@ -844,6 +848,8 @@ All under `/api/mcp` (router prefix in `api/mcp_endpoints.py`):
 | `GET /superuser/mcp/templates` | Discovery state for every approved template (`tool_count`, `tools_discovered_at`) — backs the official fallback capture + the refresh_rows operator lever (the Library's manual Tool Discovery panel was removed in favor of auto-discovery at connect); `tool_count=0` means the OpenAPI spec serves untyped name-only tools for it | SUPERUSER |
 | `POST /superuser/mcp/templates/{template_id}/discover` | Run `tools/list` against the template's sidecar (the superuser's OWN PRIMARY connection) and store the tool schemas on the TEMPLATE row — the official capture, which is the FALLBACK for connections with no per-connection capture. `?refresh_rows=true` also clears every row's per-connection capture for the template afterwards (they fall back to it; `rows_refreshed` reports the count). See the runbook's step 2 for the propagation model | SUPERUSER |
 | `PATCH /superuser/mcp/templates/{template_id}/runtime` | Register/update a template's sidecar spec (`runtime`, `runtime_config`, approval flags) | SUPERUSER |
+| `GET /superuser/usage/users` | Admin Panel usage table: ONE row per user with LIFETIME aggregates (`calls`, `responses`, `errors`, `error_rate`, `last_used`) read at request time off the `mcp_usage_events` rows; every user is listed (no rows = zeros + `last_used: null`). `admin_usage_overview` in `api/mcp_endpoints.py` | SUPERUSER |
+| `GET /superuser/usage/users/{user_id}` | Admin Panel drill-down for ONE user (404 unknown): lifetime totals + first/last used, per-template breakdown, per-tool top list (`ADMIN_USAGE_TOP_TOOLS`), and the zero-filled `ADMIN_USAGE_WINDOW_DAYS` (90-day) daily calls series. `admin_usage_user_detail` in `api/mcp_endpoints.py` | SUPERUSER |
 | `GET /api/mcp/openapi.json` | Unified OpenAPI spec of ALL connected tools (Open WebUI import). Paths are `/proxy/{template_id}/{tool_name}` and `servers[0].url` is the base URL `.../api/mcp` — because Open WebUI appends spec paths to the PASTED base URL and ignores `servers[].url`, both compositions must yield the same route. A caller's ADDITIONAL template instances are published at `/proxy/{template_id}/inst/{instance_key}/{tool_name}` with the `{template}__{key}__{tool}` operation id — path segments, never query params, and only for the CALLER (a session JWT or Tool API Key presented on the fetch); an anonymous fetch keeps the primary-only document, so the public spec never publishes another user's instance labels. Served `Cache-Control: no-store` (the body is per-caller on a public route). Also served at `/api/mcp/openapi.json/openapi.json` because Open WebUI auto-appends `/openapi.json` to the pasted URL (users paste the base URL `.../api/mcp`) | public |
 
 **Tool API Keys** are stored as a SHA-256 hash plus a Fernet-encrypted
@@ -1211,6 +1217,17 @@ an oversight — do not "fix" it by converting the routes or queueing the write:
   days — the same wall clock every other `created_at` uses). `calls` /
   `responses` are NOT windowed: they are lifetime totals. End users never see
   more than 30 days of detail.
+- **The superuser Admin Panel gets its OWN, longer window — the two windows
+  are deliberately separate constants.** `GET /superuser/usage/users` and
+  `GET /superuser/usage/users/{user_id}` (role enforced server-side via
+  `get_superuser`, like every `/superuser/*` route) aggregate the SAME raw
+  rows at read time (`admin_usage_overview` / `admin_usage_user_detail` in
+  `api/mcp_endpoints.py`): per-user LIFETIME totals (calls, responses, errors,
+  error_rate, last_used — never windowed), a per-template breakdown, a
+  per-tool top list (`ADMIN_USAGE_TOP_TOOLS`), and a zero-filled daily series
+  over `ADMIN_USAGE_WINDOW_DAYS` (90). Widening the admin drill-down must
+  never touch `USAGE_WINDOW_DAYS` (30) or the My MCP Servers stats block.
+  Tests: `backend/tests/test_superuser_usage.py`.
 - **Usage rows are keyed on (user, template, instance_key), not on `config_id`**,
   so deleting an instance keeps its history countable and a re-created instance
   picks it back up. `DELETE /config/{template}` nulls `config_id` on those rows

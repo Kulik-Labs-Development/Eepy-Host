@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { Users, Activity, ShieldAlert, RefreshCw, Loader2, Search, ChevronDown, Trash2 } from 'lucide-react';
 import { getApiUrl } from '@/lib/api';
+import UsageHistoryPanel from '@/src/components/UsageHistoryPanel';
 
 interface PlatformUser {
   id: number;
@@ -14,7 +15,7 @@ interface PlatformUser {
   created_at: string;
 }
 
-export default function OrganizationPage() {
+export default function AdminPanelPage() {
   const [users, setUsers] = useState<PlatformUser[]>([]);
   const [filteredUsers, setFilteredUsers] = useState<PlatformUser[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -43,7 +44,7 @@ export default function OrganizationPage() {
       setFilteredUsers(data);
     } catch (err: any) {
       setError(err.message);
-      console.error("Organization Hub Error:", err);
+      console.error("Admin Panel Error:", err);
     } finally {
       setIsLoading(false);
     }
@@ -144,8 +145,8 @@ export default function OrganizationPage() {
     <div className="space-y-8 max-w-6xl mx-auto">
       <header className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4 mb-8">
         <div>
-          <h2 className="font-pixel font-bold text-2xl sm:text-3xl text-ink text-px-sm">Organization Hub</h2>
-          <p className="text-ink-dim font-body text-sm mt-1">Superuser Command Center & Analytics.</p>
+          <h2 className="font-pixel font-bold text-2xl sm:text-3xl text-ink text-px-sm">Admin Panel</h2>
+          <p className="text-ink-dim font-body text-sm mt-1">Superuser command center & per-user usage history.</p>
         </div>
         <div className="flex items-center gap-3 shrink-0 self-start sm:self-auto">
           <button
@@ -266,6 +267,11 @@ export default function OrganizationPage() {
           </>
         )}
       </div>
+
+      {/* Per-user historical usage (superuser drill-down off the metering rows:
+          lifetime aggregates + per-template/per-tool breakdowns + a 90-day
+          daily chart; the end-user 30-day stats block is untouched). */}
+      <UsageHistoryPanel />
     </div>
   );
 }

@@ -3852,6 +3852,38 @@ def update_user_details(user_id: int, body: AdminUserUpdateIn, superuser: User =
 
 
 # ---------------------------------------------------------------------------
+# Superuser: per-user historical usage (Admin Panel). Lifetime aggregates +
+# a 90-day daily chart, read at request time off the raw mcp_usage_events
+# rows (api/mcp_endpoints.admin_usage_*). Role enforcement is HERE (the
+# get_superuser dependency, like every other /superuser/* route) - the
+# frontend gating on the Admin Panel tab is cosmetic only.
+# ---------------------------------------------------------------------------
+
+@app.get("/superuser/usage/users")
+def superuser_usage_users(superuser: User = Depends(get_superuser), db: Session = Depends(get_db)):
+    """Admin Panel usage table: ONE row per user with LIFETIME aggregates
+    (calls, responses, errors, error_rate, last_used) off the metering rows.
+    Plain sync def: the DB aggregation runs in the threadpool (Critical
+    Nuance #5)."""
+    from api.mcp_endpoints import admin_usage_overview
+
+    return admin_usage_overview(db)
+
+
+@app.get("/superuser/usage/users/{user_id}")
+def superuser_usage_user_detail(user_id: int, superuser: User = Depends(get_superuser), db: Session = Depends(get_db)):
+    """Admin Panel drill-down for ONE user: lifetime totals, per-template
+    breakdown, per-tool top list and the zero-filled 90-day daily calls
+    series (the end-user 30-day card window is untouched)."""
+    from api.mcp_endpoints import admin_usage_user_detail
+
+    detail = admin_usage_user_detail(db, user_id)
+    if detail is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    return detail
+
+
+# ---------------------------------------------------------------------------
 # Superuser: MCP template runtime management (modular sidecar integrations)
 # ---------------------------------------------------------------------------
 class TemplateRuntimeIn(BaseModel):

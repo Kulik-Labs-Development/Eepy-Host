@@ -112,7 +112,7 @@ export default function DebugLogPage() {
               <div className="font-body text-[14px] leading-relaxed">
                 This console streams the backend&apos;s live log (including MCP server connection
                 events: sidecar spawns, handshakes, failures). Your account does not have the
-                superuser role. Ask a superuser to elevate your role (Organization &rarr; User
+                superuser role. Ask a superuser to elevate your role (Admin Panel &rarr; User
                 Directory), or set <code className="font-console text-eepy-lilac">SUPERUSER_USERNAME</code> in
                 the stack environment to your username and sign in again.
               </div>

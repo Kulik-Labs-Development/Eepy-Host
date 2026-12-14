@@ -38,7 +38,7 @@ from cryptography.fernet import InvalidToken
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_
+from sqlalchemy import case, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -1999,6 +1999,211 @@ def mcp_config_usage(
             MCPUsageEvent.ok.is_(True),
         ).count(),
         "series": _usage_series(db, current_user, template_id, instance_key),
+    }
+
+
+
+# ---------------------------------------------------------------------------
+# Superuser historical usage view (Admin Panel): LIFETIME per-user aggregates
+# + a 90-day daily chart. Read-time aggregation over the SAME raw
+# mcp_usage_events rows the per-instance stats block reads - no counter
+# column, no new table (the raw rows are the source of truth; see the
+# "Metering" section in AGENTS.md). Role enforcement lives on the ROUTES
+# (main.py, Depends(get_superuser) like every other /superuser/* route).
+# ---------------------------------------------------------------------------
+
+# The admin chart window is FIXED at 90 days - deliberately SEPARATE from the
+# end-user window (USAGE_WINDOW_DAYS, fixed at 30): superusers get a longer
+# historical drill-down in the Admin Panel, and the 30-day card window stays
+# untouched.
+ADMIN_USAGE_WINDOW_DAYS = 90
+# Per-tool top list size in the detail view (the long tail stays in the rows).
+ADMIN_USAGE_TOP_TOOLS = 10
+
+
+def _coerce_dt(value: Any) -> datetime | None:
+    """Coerce a DB timestamp cell to an aware datetime (dialect-safe).
+
+    Same situation `_as_day` handles for the grouped-day cells: PostgreSQL
+    hands back aware datetimes, SQLite hands back naive strings/datetimes.
+    Naive cells are treated as UTC - every `created_at` in this schema is
+    written with `datetime.now(UTC)`.
+    """
+    if isinstance(value, datetime):
+        return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+    if isinstance(value, date):
+        return datetime(value.year, value.month, value.day, tzinfo=UTC)
+    if isinstance(value, str):
+        try:
+            parsed = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+        return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+    return None
+
+
+def _iso_dt(value: datetime | None) -> str | None:
+    """JSON-safe ISO-8601 timestamp (None stays None = "never")."""
+    return value.isoformat() if value is not None else None
+
+
+def _error_rate(calls: int, responses: int) -> float | None:
+    """errors / calls as a 0..1 fraction. None when there are no calls: an
+    undefined rate renders as an em dash, never as a fabricated 0%."""
+    if calls <= 0:
+        return None
+    return round((calls - responses) / calls, 4)
+
+
+def _admin_usage_series(db: Session, user_id: int) -> list[int]:
+    """Calls per day for the last ADMIN_USAGE_WINDOW_DAYS days for ONE user
+    (all templates), oldest -> newest, zero-filled.
+
+    Same UTC calendar-day bucketing as the 30-day `_usage_series` above - the
+    end-user window is NOT touched; this is the Admin Panel's own, longer
+    window (Max: superusers see 90 days of history per user).
+    """
+    today = datetime.now(UTC).date()
+    window_start = datetime(today.year, today.month, today.day, tzinfo=UTC) - timedelta(
+        days=ADMIN_USAGE_WINDOW_DAYS - 1)
+    counts: dict[Any, int] = {}
+    for day, count in (
+        db.query(func.date(MCPUsageEvent.created_at), func.count(MCPUsageEvent.id))
+        .filter(
+            MCPUsageEvent.user_id == user_id,
+            MCPUsageEvent.created_at >= window_start,
+        )
+        .group_by(func.date(MCPUsageEvent.created_at))
+        .all()
+    ):
+        key = _as_day(day)
+        if key is not None:
+            counts[key] = int(count or 0)
+    days = [
+        today - timedelta(days=ADMIN_USAGE_WINDOW_DAYS - 1 - i)
+        for i in range(ADMIN_USAGE_WINDOW_DAYS)
+    ]
+    return [counts.get(day, 0) for day in days]
+
+
+def admin_usage_overview(db: Session) -> list[dict]:
+    """One row per user: LIFETIME usage aggregates for the Admin Panel table.
+
+    - `calls` / `responses` / `errors`: lifetime counts over the raw metering
+      rows (`responses` = ok only; `errors` = calls - responses).
+    - `error_rate`: errors / calls as a 0..1 fraction, None when never called.
+    - `last_used`: the newest row's created_at (None = never called).
+
+    Read-time aggregation (one GROUP BY; the (user_id, template_id,
+    created_at) index serves it). EVERY user is listed - users without rows
+    report zeros, so the table is the user directory's usage twin.
+    """
+    stats = {
+        row.user_id: row
+        for row in db.query(
+            MCPUsageEvent.user_id.label("user_id"),
+            func.count(MCPUsageEvent.id).label("calls"),
+            func.sum(case((MCPUsageEvent.ok.is_(True), 1), else_=0)).label("responses"),
+            func.max(MCPUsageEvent.created_at).label("last_used"),
+        )
+        .group_by(MCPUsageEvent.user_id)
+        .all()
+    }
+    out: list[dict] = []
+    for user in db.query(User).order_by(User.id).all():
+        row = stats.get(user.id)
+        calls = int(row.calls) if row is not None else 0
+        responses = int(row.responses or 0) if row is not None else 0
+        out.append({
+            "user_id": user.id,
+            "username": user.username,
+            "email": user.email,
+            "role": str(user.role),
+            "calls": calls,
+            "responses": responses,
+            "errors": calls - responses,
+            "error_rate": _error_rate(calls, responses),
+            "last_used": _iso_dt(_coerce_dt(row.last_used) if row is not None else None),
+        })
+    return out
+
+
+def admin_usage_user_detail(db: Session, user_id: int) -> dict | None:
+    """Full history for ONE user (the Admin Panel drill-down).
+
+    Lifetime totals + first/last used, the per-template breakdown
+    (calls/responses/errors, most-used first), the per-tool top list
+    (ADMIN_USAGE_TOP_TOOLS rows, most-used first) and the zero-filled
+    ADMIN_USAGE_WINDOW_DAYS daily calls series. None = no such user.
+    """
+    user = db.query(User).filter(User.id == user_id).first()
+    if user is None:
+        return None
+    calls = int(
+        db.query(func.count(MCPUsageEvent.id))
+        .filter(MCPUsageEvent.user_id == user_id)
+        .scalar() or 0
+    )
+    responses = int(
+        db.query(func.count(MCPUsageEvent.id))
+        .filter(MCPUsageEvent.user_id == user_id, MCPUsageEvent.ok.is_(True))
+        .scalar() or 0
+    )
+    first_used, last_used = (
+        db.query(func.min(MCPUsageEvent.created_at), func.max(MCPUsageEvent.created_at))
+        .filter(MCPUsageEvent.user_id == user_id)
+        .one()
+    )
+    templates = [
+        {
+            "template_id": row.template_id,
+            "calls": int(row.calls),
+            "responses": int(row.responses or 0),
+            "errors": int(row.calls) - int(row.responses or 0),
+        }
+        for row in db.query(
+            MCPUsageEvent.template_id.label("template_id"),
+            func.count(MCPUsageEvent.id).label("calls"),
+            func.sum(case((MCPUsageEvent.ok.is_(True), 1), else_=0)).label("responses"),
+        )
+        .filter(MCPUsageEvent.user_id == user_id)
+        .group_by(MCPUsageEvent.template_id)
+        .order_by(func.count(MCPUsageEvent.id).desc(), MCPUsageEvent.template_id.asc())
+        .all()
+    ]
+    tools = [
+        {
+            "tool_name": row.tool_name,
+            "calls": int(row.calls),
+            "responses": int(row.responses or 0),
+            "errors": int(row.calls) - int(row.responses or 0),
+        }
+        for row in db.query(
+            MCPUsageEvent.tool_name.label("tool_name"),
+            func.count(MCPUsageEvent.id).label("calls"),
+            func.sum(case((MCPUsageEvent.ok.is_(True), 1), else_=0)).label("responses"),
+        )
+        .filter(MCPUsageEvent.user_id == user_id)
+        .group_by(MCPUsageEvent.tool_name)
+        .order_by(func.count(MCPUsageEvent.id).desc(), MCPUsageEvent.tool_name.asc())
+        .limit(ADMIN_USAGE_TOP_TOOLS)
+        .all()
+    ]
+    return {
+        "user_id": user.id,
+        "username": user.username,
+        "email": user.email,
+        "role": str(user.role),
+        "calls": calls,
+        "responses": responses,
+        "errors": calls - responses,
+        "error_rate": _error_rate(calls, responses),
+        "first_used": _iso_dt(_coerce_dt(first_used)),
+        "last_used": _iso_dt(_coerce_dt(last_used)),
+        "templates": templates,
+        "tools": tools,
+        "window_days": ADMIN_USAGE_WINDOW_DAYS,
+        "series": _admin_usage_series(db, user_id),
     }
 
 

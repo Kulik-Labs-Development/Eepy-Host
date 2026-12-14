@@ -40,8 +40,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     { icon: <UserCircle size={18} />, label: 'Account', path: '/dashboard/account' },
   ];
 
-  // Superuser-only tabs: Organization admin + the backend Debug Log console
-  // (streams the full backend log — never visible to regular users).
+  // Superuser-only tabs: the Admin Panel (user directory + per-user usage
+  // history) + the backend Debug Log console (streams the full backend log —
+  // never visible to regular users).
   if (user.role === 'superuser') {
     navItems.push(
       {
@@ -51,7 +52,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       },
       {
         icon: <Building2 size={18} />,
-        label: 'Organization',
+        label: 'Admin Panel',
         path: '/dashboard/organization',
       },
       {
