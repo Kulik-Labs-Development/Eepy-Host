@@ -57,7 +57,12 @@ updating an integration is "bump the submodule ref", never editing its code
 here. Bumps PIN BY SHA, never by upstream tag: tags lag or lead the pin (a
 newer tag can be an ANCESTOR of the pinned commit — the remarkable/trmm case),
 so a tag-driven "latest" can silently downgrade. Read the commit log between
-refs, not the tag list. The backend spawns those sidecars per user (subprocess locally,
+refs, not the tag list.
+
+The UI + integration-surface contract (card layout, stats windows, the premium
+ribbon, discovery badges, quick filters) lives in DESIGN.md at the repo root
+and as the wiki's Design Guide page; a beat that changes one updates both in
+the same commit. The backend spawns those sidecars per user (subprocess locally,
 docker container in production), short-lived and idle-reaped.
 
 ## Current State (Phase 5 complete: modular MCP sidecar runtime + native MCP endpoint)
