@@ -54,7 +54,10 @@ github.com/portainer/portainer-mcp).
 CI builds each submodule's code into its own GHCR sidecar image on every
 push, so the deployed gateway always runs exactly the code this repo pins —
 updating an integration is "bump the submodule ref", never editing its code
-here. The backend spawns those sidecars per user (subprocess locally,
+here. Bumps PIN BY SHA, never by upstream tag: tags lag or lead the pin (a
+newer tag can be an ANCESTOR of the pinned commit — the remarkable/trmm case),
+so a tag-driven "latest" can silently downgrade. Read the commit log between
+refs, not the tag list. The backend spawns those sidecars per user (subprocess locally,
 docker container in production), short-lived and idle-reaped.
 
 ## Current State (Phase 5 complete: modular MCP sidecar runtime + native MCP endpoint)
