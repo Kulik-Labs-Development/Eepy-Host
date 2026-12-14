@@ -1874,14 +1874,14 @@ def test_seeded_clarity_template_shape(client):
     assert "headers" not in cfg
     assert "generated_secrets" not in cfg
     # The connection-test probe hits the Data Export API with the user's
-    # token; the upstream swallows HTTP failures into a fixed sentence
-    # (isError stays false), so the seed declares the marker the test route
+    # token; the upstream returns a proper 401 as an error result (isError
+    # true). The seed declares the marker sentence the test route also
     # inspects.
     assert cfg["test_tool"] == {
         "name": "query-documentation-resources",
         "arguments": {"query": "What is Microsoft Clarity?"},
     }
-    assert cfg["test_error_markers"] == ["An error occurred while fetching the data."]
+    assert cfg["test_error_markers"] == ["did not accept the Data Export API token"]
     assert cfg["tool_names"] and cfg["test_tool"]["name"] in cfg["tool_names"]
     # The wizard's single required field.
     assert t.config_schema["required"] == ["CLARITY_API_TOKEN"]
@@ -1937,7 +1937,7 @@ def test_real_clarity_submodule_subprocess_path(client, auth_user):
                     "name": "query-documentation-resources",
                     "arguments": {"query": "What is Microsoft Clarity?"},
                 },
-                "test_error_markers": ["An error occurred while fetching the data."],
+                "test_error_markers": ["did not accept the Data Export API token"],
             },
             approved_by_admin=True,
             enabled_global=True,
@@ -1954,35 +1954,52 @@ def test_real_clarity_submodule_subprocess_path(client, auth_user):
 
         # Tool call with a fake token: the sidecar must spawn, complete the
         # MCP handshake, send the token to the real Clarity API (Bearer), and
-        # relay the upstream failure as TOOL text (isError stays false — the
-        # upstream swallows HTTP errors into a fixed sentence). This proves
-        # the env-mapped credential reached the subprocess.
+        # relay the upstream failure as a proper error result (new upstream
+        # contract: a real 401 comes back with isError TRUE and an actionable
+        # sentence). This proves the env-mapped credential reached the
+        # subprocess.
         r = client.post(f"/api/mcp/proxy/{template_id}/query-documentation-resources",
                         headers=_h(auth_user["token"]),
                         json={"query": "What is Microsoft Clarity?"})
         assert r.status_code == 200, r.text
         body = r.json()
         assert body["tool"] == "query-documentation-resources"
-        assert body["is_error"] is False, body["data"][:300]
-        assert "An error occurred while fetching the data." in body["data"], \
-            f"expected the upstream's swallowed-failure sentence: {body['data'][:300]}"
+        assert body["is_error"] is True, body["data"][:300]
+        assert "did not accept the Data Export API token" in body["data"], \
+            f"expected the upstream's 401 sentence: {body['data'][:300]}"
 
-        # Connection test endpoint: the same sentence must FAIL the test via
-        # the seed's test_error_markers (a bad token must not report ok).
+        # Connection test endpoint: the same result must FAIL the test (the
+        # isError heuristic and the seed's refreshed test_error_markers both
+        # cover it — a bad token must not report ok).
         r = client.post(f"/api/mcp/config/{template_id}/test", headers=_h(auth_user["token"]))
         assert r.status_code == 200, r.text
         assert r.json()["status"] == "failed", r.json()
 
         # Admin discovery against the real server: the pinned submodule
-        # exposes exactly the 3 tools listed in the production seed.
+        # exposes exactly the tools listed in the production seed. At pin
+        # e334a9b the toolset grew 3 -> 30 (citation, topic-insight,
+        # bot-activity and ai-crawler families + the login/logout auth
+        # tools); the seed below rolls forward with it.
         r = client.post(f"/superuser/mcp/templates/{template_id}/discover",
                         headers=_h(auth_user["token"]))
         assert r.status_code == 200, r.text
         disc = r.json()
-        assert disc["tool_count"] == 3, disc
+        assert disc["tool_count"] == 30, disc
         assert set(disc["tools"]) == {
-            "query-analytics-dashboard", "list-session-recordings",
-            "query-documentation-resources"}
+            "create-topic-insight-report", "delete-topic-insight",
+            "get-ai-crawler-trends", "get-bot-activity-distribution",
+            "get-bot-activity-item-trends", "get-bot-activity-metric-trends",
+            "get-bot-activity-overview", "get-citation-item-trends",
+            "get-citation-metric-trends", "get-citation-overview",
+            "get-scrape-to-referral-ratio", "get-topic-insight-constraints",
+            "get-topic-insight-report", "get-topic-insight-status",
+            "list-ai-crawlers", "list-bot-path-requests",
+            "list-citation-queries", "list-citation-topics",
+            "list-connected-cdn-providers", "list-projects",
+            "list-session-recordings", "list-top-cited-pages",
+            "list-topic-insights", "login", "login-status", "logout",
+            "query-analytics-dashboard", "query-documentation-resources",
+            "regenerate-topic-insight-report", "select-project"}
     finally:
         from api import mcp_bridge
         mcp_bridge.shutdown_all_instances()

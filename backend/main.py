@@ -1399,21 +1399,49 @@ def seed_mcp_templates():
             },
             # Read-only probe for POST /config/{id}/test: a documentation
             # query hits the Data Export API with the user's token, so a bad
-            # token fails the call. The upstream swallows HTTP failures into
-            # a fixed sentence (isError stays false), so the marker below is
-            # what the test route inspects.
+            # token fails the call. The upstream returns a proper 401 as an
+            # error result (isError true); the marker below is the belt-and-
+            # suspenders sentence the test route also inspects.
             "test_tool": {
                 "name": "query-documentation-resources",
                 "arguments": {"query": "What is Microsoft Clarity?"},
             },
-            "test_error_markers": ["An error occurred while fetching the data."],
-            # The full tool set (3 tools — small catalog, complete list).
-            # Admin discovery overwrites this with the authoritative
-            # tools/list.
+            "test_error_markers": ["did not accept the Data Export API token"],
+            # The full tool set at pin e334a9b (30 tools — citation,
+            # topic-insight, bot-activity and ai-crawler families plus the
+            # login/logout auth tools). Admin discovery overwrites this
+            # with the authoritative tools/list.
             "tool_names": [
-                "query-analytics-dashboard",
+                "create-topic-insight-report",
+                "delete-topic-insight",
+                "get-ai-crawler-trends",
+                "get-bot-activity-distribution",
+                "get-bot-activity-item-trends",
+                "get-bot-activity-metric-trends",
+                "get-bot-activity-overview",
+                "get-citation-item-trends",
+                "get-citation-metric-trends",
+                "get-citation-overview",
+                "get-scrape-to-referral-ratio",
+                "get-topic-insight-constraints",
+                "get-topic-insight-report",
+                "get-topic-insight-status",
+                "list-ai-crawlers",
+                "list-bot-path-requests",
+                "list-citation-queries",
+                "list-citation-topics",
+                "list-connected-cdn-providers",
+                "list-projects",
                 "list-session-recordings",
+                "list-top-cited-pages",
+                "list-topic-insights",
+                "login",
+                "login-status",
+                "logout",
+                "query-analytics-dashboard",
                 "query-documentation-resources",
+                "regenerate-topic-insight-report",
+                "select-project",
             ],
         },
         approved_by_admin=True,
