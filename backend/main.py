@@ -3136,6 +3136,229 @@ def seed_mcp_templates():
         enabled_global=True,
     )
 
+    # TrueNAS (template id: truenas) - the truenas/mcp sidecar. A THIN WRAP:
+    # this integration owns no tool code. The catalog, the plan/confirm safety
+    # model and every handler live upstream (integrations/truenas-mcp,
+    # pinned at tag v0.1.17); an upstream update is a pin bump, never a patch.
+    # The only surfaces this repo owns are the config knobs mapped onto
+    # upstream config keys (see integrations/eepy-truenas-entrypoint.sh) and
+    # the card below.
+    #
+    # READ-ONLY BY DEFAULT, and not by a hand-kept name list: the sidecar sets
+    # upstream's own "readOnly" config key, so mutating tools are left out of
+    # tools/list AND refused if called, and the set tracks upstream's own
+    # role classification as the pin moves. Verified at the pin: 69 read-only
+    # tools listed by default; 133 with the write knob on (132 catalog tools +
+    # new_nas), 63 of them mutating. Upstream's "tools" allowlist is the
+    # narrow-widening knob instead (documented in the card help), but it is
+    # NOT shipped as a default: it rejects any name that stops being a tool,
+    # so a pin bump would fail the config at load.
+    truenas = MCPTemplate(
+        id="truenas",
+        name="TrueNAS",
+        repo_url="https://github.com/truenas/mcp",
+        description=(
+            "Manage your own TrueNAS systems over MCP through the official "
+            "truenas/mcp server: pools and datasets, snapshots, shares (SMB / "
+            "NFS), disks and their temperatures, scrub and resilver status, "
+            "ZFS replication, alerts, apps and their configuration, VMs and "
+            "containers, network config, users and permissions, plus a "
+            "composite health report. EARLY ACCESS upstream: its tools change "
+            "the systems they touch (pool_create erases disks, system_reboot "
+            "takes a system down), so this card ships READ-ONLY - mutating "
+            "tools are not offered and are refused if called - and the "
+            "upstream asks you to connect it only to test or lab systems whose "
+            "data you can afford to lose. Point it at a TrueNAS you control "
+            "and scope the API key to what you want it able to do."
+        ),
+        config_schema={
+            "category": "Storage / Infrastructure",
+            "properties": {
+                "TRUENAS_SYSTEM_NAME": {
+                    "type": "string",
+                    "label": "System name",
+                    "placeholder": "lab-nas",
+                    "required": True,
+                    "help": (
+                        "A short nickname for this TrueNAS system. It is what "
+                        "the assistant uses to address it, so keep it obvious "
+                        "(lab-nas, prod-nas). Not a login and not an address."
+                    ),
+                },
+                "TRUENAS_HOST": {
+                    "type": "string",
+                    "label": "Host",
+                    "placeholder": "10.0.0.5 or nas-a.local:443",
+                    "required": True,
+                    "help": (
+                        "The address of the system, as a bare host or host:port "
+                        "- NO http:// or https:// and no path (the server forms "
+                        "the API URL itself). Write IPv6 literals bracketed, "
+                        "e.g. [2001:db8::1]. The Eepy sidecar dials it, so it "
+                        "must resolve and be reachable from the server."
+                    ),
+                },
+                "TRUENAS_USERNAME": {
+                    "type": "string",
+                    "label": "TrueNAS username",
+                    "placeholder": "truenas_admin",
+                    "required": True,
+                    "help": (
+                        "The user the API key below belongs to. Keys are "
+                        "user-scoped, so this must match the key exactly."
+                    ),
+                },
+                "TRUENAS_API_KEY": {
+                    "type": "password",
+                    "label": "TrueNAS API key",
+                    "placeholder": "1-abcdef...",
+                    "required": True,
+                    "help": (
+                        "TrueNAS web UI: System > API Keys (or the user's own "
+                        "settings page): add a key and paste it here. Create it "
+                        "on a LESS-privileged user for a least-privilege setup - "
+                        "the key carries every permission that user has, so it "
+                        "is the real boundary on what the assistant can do. "
+                        "Stored encrypted at rest. It is handed to the sidecar "
+                        "as an environment variable and is never written to the "
+                        "sidecar's config file."
+                    ),
+                },
+                "TRUENAS_TLS_FINGERPRINT": {
+                    "type": "string",
+                    "label": "TLS certificate fingerprint (optional)",
+                    "placeholder": "AB:CD:EF:...",
+                    "help": (
+                        "Optional. The SHA-256 fingerprint of the certificate "
+                        "your system presents - the way to trust TrueNAS's "
+                        "default SELF-SIGNED certificate (colons optional). Get "
+                        "it from your system's certificate, or with "
+                        "'openssl s_client -connect HOST:443 </dev/null 2>/dev "
+                        "| openssl x509 -noout -fingerprint -sha256'. The sidecar "
+                        "then refuses any other certificate for this host. Leave "
+                        "blank if a public or local CA vouches for your "
+                        "certificate - that needs no pin. Cannot be combined "
+                        "with 'Accept self-signed certificate' below."
+                    ),
+                },
+                "TRUENAS_ALLOW_SELF_SIGNED": {
+                    "type": "boolean",
+                    "label": "Accept self-signed certificate",
+                    "help": (
+                        "Tick ONLY for a lab system on a self-signed certificate "
+                        "when you do not have its fingerprint. Without a pin or a "
+                        "trusted certificate the server REFUSES an unverifiable "
+                        "certificate, so a stock lab TrueNAS needs one of the two "
+                        "TLS fields. Prefer the fingerprint: this accepts "
+                        "whatever certificate appears, for this system only - "
+                        "every other connection the server makes is still "
+                        "verified. Ignored when a fingerprint is set."
+                    ),
+                },
+                "TRUENAS_MCP_ALLOW_WRITES": {
+                    "type": "boolean",
+                    "label": "Allow tools that CHANGE the system",
+                    "help": (
+                        "OFF (the default, and the safe setting) = READ-ONLY: "
+                        "the 69 read-only tools are offered and every tool that "
+                        "changes a system is left out and refused if called. "
+                        "Tick it to expose the full 133-tool surface - which "
+                        "INCLUDES destructive tools (pool_create erases disks, "
+                        "system_reboot and system_update_apply take a system "
+                        "down). Upstream marks truenas-mcp EARLY ACCESS and asks "
+                        "for lab systems only, so scope the API key to a "
+                        "less-privileged user before you tick this. For a narrow "
+                        "widening that stays inside the read-only set, an admin "
+                        "can set the upstream 'tools' allowlist in the sidecar's "
+                        "config (e.g. [\"system_info\", "
+                        "\"system_health_report\"]); it is not exposed here "
+                        "because upstream rejects a name that stops being a "
+                        "tool, which would break the sidecar on a pin bump."
+                    ),
+                },
+            },
+            "required": [
+                "TRUENAS_SYSTEM_NAME",
+                "TRUENAS_HOST",
+                "TRUENAS_USERNAME",
+                "TRUENAS_API_KEY",
+            ],
+        },
+        image_tag="ghcr.io/kulik-labs-development/eepy-host-truenas",
+        runtime="mcp-server",
+        # Modular sidecar spec. The upstream server is a STDIO adapter only, so
+        # the sidecar image wraps it with a pinned supergateway adapter
+        # (stdio->streamable-HTTP, stateless) on :3000 at /mcp - the same shape
+        # as the Clarity sidecar, the other stdio-only upstream - and the
+        # entrypoint writes upstream's config file from these values at spawn
+        # (integrations/Dockerfile.truenas, eepy-truenas-entrypoint.sh).
+        #
+        # Every user field maps to the same-named sidecar env var, which is the
+        # only place a credential is ever read from: the generated config NAMES
+        # the key's variable (apiKeyEnv) rather than holding it.
+        #
+        # Local dev (subprocess backend): the upstream is a Yarn 4 / Node >=22
+        # workspace, so it needs a one-time build in its own directory
+        # (cd integrations/truenas-mcp && corepack enable && yarn install
+        # --immutable && yarn build) plus a config file for the server to read
+        # (~/.config/truenas-mcp/config.json, or TRUENAS_MCP_CONFIG). The
+        # entrypoint that generates that config only runs inside the image, so
+        # write it by hand or with 'truenas-mcp init'; its system entry must
+        # name the key as apiKeyEnv "TRUENAS_API_KEY" for the injected key to
+        # be picked up. Production uses the docker backend (compose default).
+        runtime_config={
+            "image": "ghcr.io/kulik-labs-development/eepy-host-truenas:latest",
+            "command": ["node", "packages/server/dist/cli.js"],
+            "cwd": "integrations/truenas-mcp",
+            "env": {},
+            "subprocess_env": {},
+            "endpoint": "/mcp",
+            "port": "3000",
+            "env_mapping": {
+                "TRUENAS_SYSTEM_NAME": "TRUENAS_SYSTEM_NAME",
+                "TRUENAS_HOST": "TRUENAS_HOST",
+                "TRUENAS_USERNAME": "TRUENAS_USERNAME",
+                "TRUENAS_API_KEY": "TRUENAS_API_KEY",
+                "TRUENAS_TLS_FINGERPRINT": "TRUENAS_TLS_FINGERPRINT",
+                "TRUENAS_ALLOW_SELF_SIGNED": "TRUENAS_ALLOW_SELF_SIGNED",
+                "TRUENAS_MCP_ALLOW_WRITES": "TRUENAS_MCP_ALLOW_WRITES",
+            },
+            # Read-only probe for POST /config/{id}/test: system_info reads the
+            # system's own identity, so a wrong host, an unknown user or a bad
+            # key fails the call. It is one of the tools the read-only default
+            # offers, so the test works with the card's default settings.
+            "test_tool": {"name": "system_info", "arguments": {}},
+            # The tool set the READ-ONLY default advertises (69 at pin v0.1.17,
+            # taken from the built catalog's Role.ReadOnly listing). Ticking the
+            # write knob widens it to the full 133-tool set. Admin discovery
+            # overwrites this with the authoritative tools/list.
+            "tool_names": [
+                "alert_settings", "alerts_list", "app_catalog_details", "app_config",
+                "app_engine_status", "app_logs", "apps_list", "apps_update_summary",
+                "audit_config", "audit_log_query", "automated_tasks_list", "boot_pool_status",
+                "certificates_list", "cloud_credentials_list", "cloudsync_tasks_list",
+                "container_list", "dataset_permissions", "datasets_quota_report",
+                "directory_services_status", "disks_list", "disks_temperature", "fc_list",
+                "fleet_compliance_report", "fleet_health_rollup", "ha_status", "iscsi_list",
+                "iso_download_status", "network_config", "network_interfaces", "nfs_clients",
+                "nvmeof_list", "pool_resilver_config", "pool_resilver_status",
+                "pool_scrub_tasks_list", "privileges_list", "replication_status",
+                "replication_topology", "reporting_app_vm_usage", "reporting_disk_io",
+                "reporting_space_trends", "reporting_utilisation", "security_config",
+                "services_status", "share_access", "shares_list", "smb_clients",
+                "snapshot_tasks_list", "snapshots_list", "storage_list_datasets",
+                "storage_pool_status", "storage_pool_topology", "storage_scrub_history",
+                "system_dataset_config", "system_general_config", "system_health_report",
+                "system_info", "system_ntp_status", "system_reboot_info",
+                "system_update_status", "systems_connection_status", "tasks_recent_runs",
+                "ups_config", "users_list", "vm_console_read", "vm_devices",
+                "vm_guest_addresses", "vm_logs", "vm_memory", "vms_list",
+            ],
+        },
+        approved_by_admin=True,
+        enabled_global=True,
+    )
+
 
     db = SessionLocal()
     try:
@@ -3146,7 +3369,7 @@ def seed_mcp_templates():
                     homeassistant,
                     elevenlabs,
                     x, zoho, atlassian, immich, google_analytics,
-                    remarkable, outlook_personal, outlook_business):
+                    remarkable, outlook_personal, outlook_business, truenas):
             existing = db.query(MCPTemplate).filter(MCPTemplate.id == spec.id).first()
             if existing:
                 existing.name = spec.name

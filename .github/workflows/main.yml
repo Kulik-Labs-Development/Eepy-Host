@@ -257,6 +257,25 @@ jobs:
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-remarkable:latest
           labels: ${{ steps.meta.outputs.labels }}
 
+      - name: Build and push TrueNAS MCP sidecar image
+        # Built from the integrations/truenas-mcp submodule (upstream
+        # truenas/mcp, pinned at tag v0.1.17 = d035798) so the deployed
+        # sidecar always matches the exact upstream commit this repo pins.
+        # THIN WRAP: this leg only builds upstream code into an image - the
+        # tool catalog and safety model stay upstream, and an upstream update
+        # is a pin bump. The upstream server is a stdio adapter only, so the
+        # image wraps it with the pinned supergateway stdio->streamable-HTTP
+        # adapter on :3000 (the Clarity shape), and its entrypoint writes
+        # upstream's config file from the card's values at spawn (read-only by
+        # default; see Dockerfile.truenas).
+        uses: docker/build-push-action@v5
+        with:
+          context: ./
+          file: ./integrations/Dockerfile.truenas
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-truenas:latest
+          labels: ${{ steps.meta.outputs.labels }}
+
       - name: Build and push Frontend image
         # The public analytics ids (GA4 + Clarity) are baked into the client
         # bundle as build args from repo secrets; unset = no analytics tags.

@@ -11,6 +11,7 @@ integrations/happyfox-mcp/.git
 integrations/ebay-mcp/.git
 integrations/portainer-mcp/.git
 integrations/warden-mcp/.git
+integrations/truenas-mcp/.git
 # portainer-mcp dev-only trees (not copied by Dockerfile.portainer, but
 # never sent in the build context either)
 integrations/portainer-mcp/docs

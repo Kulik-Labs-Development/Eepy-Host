@@ -1,0 +1,141 @@
+# TrueNAS MCP sidecar image (template id: truenas).
+#
+# SOURCE OF TRUTH: integrations/truenas-mcp (git submodule ->
+# github.com/truenas/mcp, pinned at tag v0.1.17 = d035798). This Dockerfile
+# only builds that code into an image; it is NOT where the server code lives,
+# and this integration owns NO tool code: the tool catalog, the plan/confirm
+# safety model and every tool handler stay upstream. An update is a pin bump
+# (cd integrations/truenas-mcp && git fetch && git checkout <tag>), never a
+# patch to the server.
+#
+# Build context must be the REPO ROOT (CI sets context: ./), so the
+# integrations/truenas-mcp/ paths below resolve to exactly the submodule
+# commit this repo pins.
+#
+# Transport: the upstream server is a STDIO adapter only (packages/server,
+# `truenas-mcp` with no subcommand serves over stdio). The Eepy bridge's
+# docker backend always dials streamable-HTTP, so the runtime stage wraps it
+# with supergateway (stdio->streamable-HTTP adapter, pinned - the same
+# adapter and port as the Clarity sidecar, the other stdio-only upstream) on
+# :3000 at /mcp. Supergateway runs STATELESS (its default): a fresh upstream
+# child per POST with built-in auto-initialize, matching the bridge's one
+# initialize + one call per proxy request. The child inherits this
+# container's environment, which is how the API key reaches it (below).
+#
+# Config: the upstream reads ONE json file (packages/server/src/config.ts)
+# naming the TrueNAS systems and their API keys. Its path is overridable with
+# TRUENAS_MCP_CONFIG - upstream's own image uses /config/config.json for the
+# same reason - so the sidecar keeps it out of the image and out of ~/.config.
+# The ENTRYPOINT below materializes that file from the card's values on every
+# spawn (mode 0600, dir 0700): see eepy-truenas-entrypoint.sh. Nothing is
+# baked in and nothing persists, so a reaped sidecar regenerates it.
+#
+# Secrets: the user's TrueNAS API key rides the sidecar env at spawn
+# (runtime_config.env_mapping), and the generated config NAMES the variable
+# ("apiKeyEnv") instead of holding the key. That is upstream's own
+# recommended posture for a config on a disk others can read (server README,
+# "Keeping keys out of the config file"), and it keeps the key out of the
+# generated file entirely - the file still holds only non-secret shape and is
+# still written 0600.
+#
+# Build notes:
+#  - Yarn 4 (packageManager: yarn@4.10.3, nodeLinker: node-modules) comes
+#    from corepack, so the build matches the lockfile exactly
+#    (--immutable). The builder needs git: an upstream devDependency
+#    (@truenas/eslint-rules) is fetched from a github: URL.
+#  - The two packages are packed with upstream's OWN script
+#    (scripts/docker-context.mjs, the same path RELEASING.md and the
+#    upstream Dockerfile use) and installed with --omit=dev, which is why
+#    the runtime tree lands at /opt/truenas-mcp/node_modules/@truenas/mcp -
+#    the exact layout the upstream image uses, so the exec line below is
+#    upstream's own. tsup does NOT bundle dependencies, hence the install;
+#    every dependency is pure JavaScript, so no toolchain is needed at
+#    runtime (upstream's Dockerfile says the same).
+#  - Base is node:22-slim: the root package.json pins engines node >=22 and
+#    both packages repeat it, so 22 is the floor this repo builds against.
+FROM node:22-slim AS builder
+
+# Builder-only toolchain, absent from the runtime stage:
+#  - git: an upstream devDependency (@truenas/eslint-rules) is a github: URL.
+#  - build-essential + python3: yarn runs every dependency build script, and
+#    one upstream devDependency (node-pty, used only by the vm-console tests)
+#    is native and needs node-gyp. It is a devDependency, so it never reaches
+#    the runtime image (--omit=dev below); it is built here only because yarn
+#    insists on building what it links.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git build-essential python3 \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /repo
+
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+
+# Manifests + lockfile first, for layer cache.
+COPY integrations/truenas-mcp/package.json integrations/truenas-mcp/yarn.lock integrations/truenas-mcp/.yarnrc.yml ./
+COPY integrations/truenas-mcp/packages/base/package.json ./packages/base/package.json
+COPY integrations/truenas-mcp/packages/server/package.json ./packages/server/package.json
+
+RUN corepack enable \
+    && yarn install --immutable
+
+# The sources, AFTER the install layer so the expensive yarn install stays
+# cached across source edits. prepack runs each package's build (tsup), which
+# needs src/ + tsup.config.ts + tsconfig.json to be present.
+COPY integrations/truenas-mcp/packages ./packages
+
+# Upstream's own packaging path: packs BOTH packages (prepack builds each,
+# and rewrites @truenas/mcp's "workspace:*" dependency onto the base's
+# version) into the named tarballs. No version argument = packed from this
+# checkout, i.e. from exactly the pinned submodule commit.
+COPY integrations/truenas-mcp/scripts ./scripts
+RUN node scripts/docker-context.mjs /pkgs
+
+# Production stage.
+FROM node:22-slim
+
+# Pinned stdio->streamable-HTTP adapter (see header). Installed as root
+# before dropping privileges (the global prefix is root-owned) - the same
+# adapter the Clarity sidecar pins.
+RUN npm install -g --no-audit --no-fund supergateway@3.4.3
+
+# Install the two packed packages and their production dependencies only,
+# into the same prefix the upstream image uses (WORKDIR first, exactly as
+# packages/server/Dockerfile does) so the exec line below is upstream's own.
+# The two tarballs are installed in ONE command the way upstream does, from
+# inside that prefix: npm resolves @truenas/mcp's dependency on
+# @truenas/mcp-base against the sibling tarball instead of the registry.
+WORKDIR /opt/truenas-mcp
+COPY --from=builder /pkgs /pkgs
+RUN npm install --omit=dev --ignore-scripts --no-audit --no-fund --no-update-notifier \
+      /pkgs/mcp-base.tgz /pkgs/mcp.tgz \
+    && npm cache clean --force \
+    && rm -rf /pkgs
+
+# The generated config lives here: 0700 and owned by the runtime user, so a
+# sidecar that ever did hold a key inline could not have it read by another
+# user in the container.
+RUN mkdir -p /config && chown -R node:node /config && chmod 700 /config
+
+# Use the `node` user that already exists in the base image (uid 1000). The
+# sidecar carries the user's decrypted TrueNAS API key in its process env; if
+# it ever broke out of the container it should not start with root context.
+USER node
+WORKDIR /home/node
+
+# Upstream's own config-path override (server README: "--config <path>", then
+# TRUENAS_MCP_CONFIG, then ~/.config/truenas-mcp/config.json). The entrypoint
+# writes this file from the card's values before the server starts.
+ENV TRUENAS_MCP_CONFIG=/config/config.json
+
+# Materialize the config file, then exec the CMD (the adapter).
+COPY --chown=node:node integrations/eepy-truenas-entrypoint.sh /usr/local/bin/eepy-truenas-entrypoint.sh
+USER root
+RUN chmod 755 /usr/local/bin/eepy-truenas-entrypoint.sh
+USER node
+
+EXPOSE 3000
+
+ENTRYPOINT ["/usr/local/bin/eepy-truenas-entrypoint.sh"]
+
+# Stateless adapter: one upstream child per POST, auto-initialized.
+CMD ["supergateway", "--stdio", "node /opt/truenas-mcp/node_modules/@truenas/mcp/dist/cli.js", "--outputTransport", "streamableHttp", "--port", "3000"]
