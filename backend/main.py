@@ -960,7 +960,9 @@ def seed_mcp_templates():
             "long-running Proxmox tasks. Runs against YOUR Proxmox with your "
             "own API token (create one with the least privileges your workflow "
             "needs); credentials stay encrypted at rest and are proxied through "
-            "the Eepy unified proxy."
+            "the Eepy unified proxy. Eepy Host does not recommend exposing "
+            "Proxmox VE to the internet for MCP management; this integration "
+            "has been added for local self-hosted deployments."
         ),
         config_schema={
             "category": "Infrastructure / Virtualization",
@@ -2255,7 +2257,10 @@ def seed_mcp_templates():
             "sent as a Bearer header. Exposes your instance's MCP tool "
             "sets: device control for the entities you expose to voice "
             "assistants, and (with an admin token) the full Home Assistant "
-            "set - entities, history, and actions."
+            "set - entities, history, and actions. Eepy Host does not "
+            "recommend exposing Home Assistant to the internet for MCP "
+            "management; this integration has been added for local "
+            "self-hosted deployments."
         ),
         config_schema={
             "category": "Home / Automation",
@@ -3169,7 +3174,10 @@ def seed_mcp_templates():
             "tools are not offered and are refused if called - and the "
             "upstream asks you to connect it only to test or lab systems whose "
             "data you can afford to lose. Point it at a TrueNAS you control "
-            "and scope the API key to what you want it able to do."
+            "and scope the API key to what you want it able to do. Eepy Host "
+            "does not recommend exposing TrueNAS to the internet for MCP "
+            "management; this integration has been added for local "
+            "self-hosted deployments."
         ),
         config_schema={
             "category": "Storage / Infrastructure",
