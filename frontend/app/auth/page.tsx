@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Lock, User, Mail, Loader2, Eye, EyeOff, Sparkles } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { getApiUrl } from '@/lib/api';
+import { nextParamFromLocation } from '@/lib/auth-redirect';
 import { useRouter } from 'next/navigation';
 import ZzzLogo from '@/src/components/ZzzLogo';
 
@@ -14,6 +15,17 @@ export default function AuthPage() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  // Where the dashboard guard sent this visitor from (see app/dashboard/layout.tsx
+  // and the open-redirect rule in lib/auth-redirect.ts). Already validated, and
+  // already null when there is nothing to return to or the value was not a
+  // same-origin path - so a `next` handed to the router by hand can never be one.
+  // Read in an effect rather than during render: the value lives in the URL, and
+  // this component is prerendered where there is no window.
+  const [nextPath, setNextPath] = useState<string | null>(null);
+
+  useEffect(() => {
+    setNextPath(nextParamFromLocation());
+  }, []);
 
   const { login } = useAuth();
   const router = useRouter();
@@ -45,8 +57,18 @@ export default function AuthPage() {
 
       if (isLoginMode) {
         login(data.access_token, data.user);
-        router.push('/dashboard');
+        // AuthContext.login() navigates to /dashboard itself, which is the right
+        // default and is left alone. When the dashboard guard bounced this
+        // visitor here, steer them on to the page they were originally headed for
+        // instead of stopping at the overview.
+        if (nextPath) router.replace(nextPath);
       } else {
+        // Sign-up returns no token (the backend hands back a user id only), so
+        // there is nothing to authenticate with yet and no session to redirect
+        // INTO: sending them at a guarded /dashboard/* path would bounce them
+        // straight back here. `nextPath` survives the trip through the success
+        // panel below, so the sign-in that follows lands them where they meant to
+        // go - and the panel says so, rather than quietly dropping the promise.
         setSuccess(true);
       }
     } catch (err: any) {
@@ -94,6 +116,11 @@ export default function AuthPage() {
             <p className="text-ink-faint text-sm">
               Your account has been tucked safely into the night.
             </p>
+            {nextPath && (
+              <p className="text-ink-dim text-xs font-body break-all">
+                Sign in and we will take you straight to {nextPath}.
+              </p>
+            )}
             <button
               onClick={() => { setSuccess(false); setIsLoginMode(true); }}
               className="btn btn-sage w-full py-3"

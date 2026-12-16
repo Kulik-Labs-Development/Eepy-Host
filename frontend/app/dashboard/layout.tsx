@@ -2,15 +2,20 @@
 
 import React, { useEffect, useState } from 'react';
 import { useAuth } from '@/context/AuthContext';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
+import { authUrlFor, currentPathWithQuery, hasStoredSession } from '@/lib/auth-redirect';
 import { LogOut, LayoutDashboard, Server, Library, UserCircle, Settings, Building2, Terminal, Activity, Menu, X } from 'lucide-react';
 import Link from 'next/link';
 import ZzzLogo from '@/src/components/ZzzLogo';
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const { user, logout } = useAuth();
+  const router = useRouter();
   const pathname = usePathname();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  // 'checking' -> the guard has not decided yet, 'ready' -> there is a session,
+  // 'redirecting' -> no session, the trip to the auth screen is in flight.
+  const [session, setSession] = useState<'checking' | 'ready' | 'redirecting'>('checking');
 
   // Close the mobile drawer whenever the route changes.
   useEffect(() => {
@@ -24,11 +29,45 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     return () => { document.body.style.overflow = ''; };
   }, [mobileNavOpen]);
 
-  if (!user) {
+  // ---- Auth guard ---------------------------------------------------------
+  // Every /dashboard/* page is client-rendered and reads the session out of
+  // localStorage (context/AuthContext.tsx). A visitor with no token used to be
+  // left on the "Loading cozy space..." panel forever: nothing decided they were
+  // signed out, so nothing sent them anywhere. This is the one place that
+  // decides, so it covers every dashboard route - the MCP library cards included
+  // - with no per-page wiring.
+  //
+  // It reads localStorage rather than `user` on purpose: child effects run before
+  // the AuthProvider's own effect in the same commit, so `user` is still null on
+  // the first mount even for a signed-in visitor. Storage is the source of truth
+  // both of them read.
+  //
+  // Mount only: the layout stays mounted across client-side navigation between
+  // dashboard pages, and a session cannot change under a mounted shell except by
+  // logging out, which navigates away from /dashboard.
+  useEffect(() => {
+    if (hasStoredSession()) {
+      setSession('ready');
+      return;
+    }
+    // Signed out, or a session too broken to draw: go to the auth screen carrying
+    // this exact path + query, so signing in lands the visitor back here.
+    setSession('redirecting');
+    router.replace(authUrlFor(currentPathWithQuery()));
+  }, [router]);
+
+  // While the guard decides - one commit, and then either the shell below draws
+  // or the redirect lands - say plainly what is happening. Nothing here spins and
+  // nothing here waits forever, which is the difference from the panel it
+  // replaces: that one was a terminal state, this one is never reached without a
+  // decision being made in the same effect flush.
+  if (session !== 'ready' || !user) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center gap-5">
         <ZzzLogo size={72} className="animate-twinkle" />
-        <p className="font-pixel font-bold text-ink-faint text-px-sm">Loading cozy space...</p>
+        <p className="font-pixel font-bold text-ink-faint text-px-sm">
+          {session === 'redirecting' ? 'Taking you to sign in...' : 'Checking your session...'}
+        </p>
       </div>
     );
   }
