@@ -59,6 +59,37 @@ export function templateIcon(templateId: string): string | null {
   return APP_ICONS[templateId] ?? null;
 }
 
+// The internet-exposure notice the seeded cards carry INSIDE their description
+// (backend seed): a trailing sentence of the shape
+//   "Eepy Host does not recommend exposing <thing> to the internet for MCP
+//    management; this integration has been added for local self-hosted
+//    deployments."
+// The UI LIFTS it out of the prose so it can render as an alert card instead of
+// muted help text. Matching is by CONTENT, not by template id and not by a
+// hand-copied string: the wording stays the seed's own (one source of truth),
+// and any card carrying the notice - today Proxmox VE, Home Assistant and
+// TrueNAS - gets the alert with no frontend change when another one is added.
+// Lazy body + end anchor: the notice is the description's TRAILING sentence,
+// so the match can never eat prose that precedes it. [\s\S] (not ".") keeps a
+// seed that reflows the sentence across a newline matching too.
+const EXPOSURE_NOTICE_RE =
+  /\bEepy Host does not recommend exposing [\s\S]*?self-hosted deployments\.\s*$/;
+
+/** The trailing exposure-notice sentence of a template description, verbatim.
+ *  null when the description carries no notice (the common case). */
+export function exposureNotice(description: string | null | undefined): string | null {
+  if (!description) return null;
+  const m = description.match(EXPOSURE_NOTICE_RE);
+  return m ? m[0].trim() : null;
+}
+
+/** A template description with the exposure notice lifted out, for the prose
+ *  slot next to the alert (so the sentence is never rendered twice). */
+export function descriptionWithoutNotice(description: string | null | undefined): string {
+  if (!description) return '';
+  return description.replace(EXPOSURE_NOTICE_RE, '').replace(/\s+$/, '');
+}
+
 // "https://github.com/owner/repo" -> "owner/repo" (author credit + audit link).
 // Non-GitHub URLs are returned trimmed (no trailing slash) as-is.
 export function repoLabel(url: string | null | undefined): string | null {

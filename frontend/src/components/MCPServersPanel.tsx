@@ -26,7 +26,7 @@ import {
   Search,
 } from 'lucide-react';
 import { getApiUrl } from '@/lib/api';
-import { Template, authHeaders, templateIcon } from '@/lib/mcp';
+import { Template, authHeaders, exposureNotice, templateIcon } from '@/lib/mcp';
 import MCPConnectionWizard from '@/src/components/MCPConnectionWizard';
 import MyMcpServersSections, { type MyConfig } from '@/src/components/MyMcpServersSections';
 import QuickFilters, { type CategoryCount } from '@/src/components/QuickFilters';
@@ -292,6 +292,7 @@ export default function MCPServersPanel({ mode }: Props) {
           templateName={wizardTemplate.name}
           schema={wizardTemplate.config_schema}
           authMode={wizardTemplate.auth_mode}
+          notice={exposureNotice(wizardTemplate.description)}
           onSuccess={() => {
             setWizardTemplate(null);
             refresh();

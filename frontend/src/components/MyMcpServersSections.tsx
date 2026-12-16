@@ -39,7 +39,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { getApiUrl } from '@/lib/api';
-import { authHeaders, templateIcon, type Template } from '@/lib/mcp';
+import { authHeaders, exposureNotice, templateIcon, type Template } from '@/lib/mcp';
 import MCPConnectionWizard from '@/src/components/MCPConnectionWizard';
 
 export interface MyConfig {
@@ -722,6 +722,7 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
           templateName={editTemplate.name}
           schema={editTemplate.config_schema}
           authMode={editTemplate.auth_mode}
+          notice={exposureNotice(editTemplate.description)}
           isEdit
           initialValues={editPrefill}
           instanceKey={editTarget.instance_key}
@@ -744,6 +745,7 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
           templateName={createTarget.template.name}
           schema={createTarget.template.config_schema}
           authMode={createTarget.template.auth_mode}
+          notice={exposureNotice(createTarget.template.description)}
           createMode
           onSuccess={() => {
             setCreateTarget(null);

@@ -129,6 +129,16 @@ band is open.
   upstream changes how auth failure surfaces (swallowed sentence vs proper
   error result), the marker and the e2e pin move together.
 - Submodule bumps pin by **sha**, never by upstream tag (ancestor tags exist).
+- The internet-exposure notice on a card rides INSIDE its seeded `description`
+  as a trailing sentence ("Eepy Host does not recommend exposing ... for local
+  self-hosted deployments."). The UI LIFTS it out of the prose and renders it
+  as an `Alert` - amber (warn tone), icon, 2px frame, NON-dismissible - on every
+  surface where the user touches that integration: the template info page and
+  the connection wizard (library Connect, per-instance edit, New instance).
+  The match is by CONTENT, not by template id, so the seed stays the single
+  source of the wording; do not hand-copy the sentence into the frontend.
+  Component: `frontend/src/components/Alert.tsx` (the design system had no
+  alert before this - it is the one reusable notice card, tokens-only).
 
 ## 10. Decisions logged 12-13 23:24 (#eepy-host) + what is still open
 

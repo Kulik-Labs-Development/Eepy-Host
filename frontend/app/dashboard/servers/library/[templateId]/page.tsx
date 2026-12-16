@@ -17,7 +17,15 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { getApiUrl } from '@/lib/api';
-import { Template, authHeaders, repoLabel, templateIcon } from '@/lib/mcp';
+import {
+  Template,
+  authHeaders,
+  descriptionWithoutNotice,
+  exposureNotice,
+  repoLabel,
+  templateIcon,
+} from '@/lib/mcp';
+import Alert from '@/src/components/Alert';
 import MCPConnectionWizard from '@/src/components/MCPConnectionWizard';
 
 interface Props {
@@ -76,6 +84,11 @@ export default function MCPTemplateInfoPage({ params }: Props) {
   const icon = template ? templateIcon(template.id) : null;
   const repoUrl = template?.repo_url || null;
   const repo = repoLabel(repoUrl);
+  // The seeded internet-exposure notice rides INSIDE the description; lift it
+  // out so it renders as an alert card instead of muted help text, and never
+  // twice (the prose slot keeps the rest of the description).
+  const notice = exposureNotice(template?.description);
+  const prose = descriptionWithoutNotice(template?.description);
 
   return (
     <div className="space-y-6 max-w-3xl mx-auto">
@@ -131,7 +144,14 @@ export default function MCPTemplateInfoPage({ params }: Props) {
               </div>
             </div>
 
-            <p className="text-ink-soft font-body text-sm sm:text-base leading-relaxed mb-6">{template.description}</p>
+            {notice && (
+              <Alert tone="warning" className={prose ? 'mb-4' : 'mb-6'}>
+                {notice}
+              </Alert>
+            )}
+            {prose && (
+              <p className="text-ink-soft font-body text-sm sm:text-base leading-relaxed mb-6">{prose}</p>
+            )}
 
             <div className="flex flex-col sm:flex-row sm:items-center items-stretch gap-3">
               {connected ? (
@@ -162,6 +182,7 @@ export default function MCPTemplateInfoPage({ params }: Props) {
           templateId={template.id}
           templateName={template.name}
           schema={template.config_schema}
+          notice={notice}
           onSuccess={() => {
             setWizardOpen(false);
             setConnected(true);

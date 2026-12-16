@@ -8,6 +8,7 @@
 import { useState } from 'react';
 import { X, KeyRound, Eye, EyeOff, Loader2, CheckCircle2, ShieldCheck } from 'lucide-react';
 import { getApiUrl } from '@/lib/api';
+import Alert from '@/src/components/Alert';
 
 export interface SchemaProperty {
   type?: string;
@@ -42,6 +43,11 @@ interface Props {
    *  enforces), a label and the schema fields, and registers that new
    *  instance. Separate from instanceMode: EDIT keeps the key read-only. */
   createMode?: boolean;
+  /** The template's internet-exposure notice (lifted out of its seeded
+   *  description by exposureNotice()): rendered as an alert card above the
+   *  fields, because this is where the user commits to the connection.
+   *  null/absent = the template carries no notice. */
+  notice?: string | null;
   onSuccess: (result: { configId: number; proxyUrl: string }) => void;
   onClose: () => void;
 }
@@ -51,7 +57,7 @@ interface Props {
 // the same rule so the user sees the problem before the round trip.
 const INSTANCE_KEY_RE = /^[a-z0-9-]{1,32}$/;
 
-export default function MCPConnectionWizard({ templateId, templateName, schema, authMode, isEdit, initialValues, instanceKey, instanceLabel, createMode, onSuccess, onClose }: Props) {
+export default function MCPConnectionWizard({ templateId, templateName, schema, authMode, isEdit, initialValues, instanceKey, instanceLabel, createMode, notice, onSuccess, onClose }: Props) {
   const [formData, setFormData] = useState<Record<string, string>>(initialValues || {});
   const [label, setLabel] = useState(instanceLabel || '');
   // Instance mode = a specific instance is targeted (edit from a card). The
@@ -336,6 +342,12 @@ export default function MCPConnectionWizard({ templateId, templateName, schema, 
             <X size={16} />
           </button>
         </header>
+
+        {notice && (
+          <Alert tone="warning" className="mb-4 sm:mb-6">
+            {notice}
+          </Alert>
+        )}
 
         {authMode === 'oauth' ? (
           <div className="space-y-4 mb-6">
