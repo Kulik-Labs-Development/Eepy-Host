@@ -410,6 +410,7 @@ export default function AdminPanelPage() {
             the list stays in context. */}
         {selectedUserId !== null && (
           <UserUsageDrilldown
+            key={selectedUserId}
             userId={selectedUserId}
             onClose={() => setSelectedUserId(null)}
             onPremiumChange={applyPremium}

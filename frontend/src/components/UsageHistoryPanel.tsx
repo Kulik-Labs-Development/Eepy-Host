@@ -23,7 +23,7 @@
 // via a dependency); the superuser-only visibility of the Admin Panel tab is
 // cosmetic. The premium flag is a LABEL, never a gate (DESIGN.md section 2).
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, BarChart3, Crown, Loader2, RefreshCw } from 'lucide-react';
 import { getApiUrl } from '@/lib/api';
 import { authHeaders } from '@/lib/mcp';
@@ -193,7 +193,14 @@ export default function UserUsageDrilldown({ userId, onClose, onPremiumChange }:
   const [premiumBusy, setPremiumBusy] = useState(false);
   const [premiumError, setPremiumError] = useState<string | null>(null);
 
+  // F6: a monotonically increasing load token — only the newest load may
+  // publish its result, so an in-flight response belonging to a superseded
+  // user (or an earlier aborted refresh) can never land in the current
+  // user's detail.
+  const loadSeq = useRef(0);
+
   const loadDetail = useCallback(async () => {
+    const seq = ++loadSeq.current;
     setDetailLoading(true);
     setDetailError(null);
     try {
@@ -201,13 +208,27 @@ export default function UserUsageDrilldown({ userId, onClose, onPremiumChange }:
         headers: authHeaders(),
         cache: 'no-store',
       });
+      if (seq !== loadSeq.current) return; // superseded: a newer load is in flight
       if (!res.ok) throw new Error(`Failed to load user history: ${res.status}`);
-      setDetail(await res.json());
+      const data = await res.json();
+      if (seq !== loadSeq.current) return; // superseded while parsing
+      setDetail(data);
     } catch (err: any) {
+      if (seq !== loadSeq.current) return; // superseded: the newer load owns the state
       setDetailError(err?.message ?? 'Failed to load user history');
     } finally {
-      setDetailLoading(false);
+      if (seq === loadSeq.current) setDetailLoading(false);
     }
+  }, [userId]);
+
+  // F6: the selection changed underneath this instance — drop the previous
+  // user's detail so the spinner shows instead of the superseded user's
+  // name/email/stats. (The render site also keys this component by userId,
+  // which remounts it on selection change; this keeps the component correct
+  // even if it is ever rendered unkeyed.)
+  useEffect(() => {
+    setDetail(null);
+    setDetailError(null);
   }, [userId]);
 
   useEffect(() => {
