@@ -1,0 +1,29 @@
+name: Runner build
+on:
+  workflow_dispatch: {}
+
+jobs:
+  build:
+    runs-on: [self-hosted, klabs-pve]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Backend gate (ruff + pytest)
+        run: |
+          python3 -m venv /tmp/eepy-venv
+          # psycopg2-binary 2.9.9 has no cp313 wheel and its sdist does not
+          # build on python 3.13; the test suite runs on SQLite and does not
+          # import it.
+          grep -v psycopg2 backend/requirements.txt > /tmp/eepy-reqs.txt
+          /tmp/eepy-venv/bin/pip install -q -r /tmp/eepy-reqs.txt
+          /tmp/eepy-venv/bin/pip install -q pytest ruff
+          cd backend
+          /tmp/eepy-venv/bin/ruff check .
+          /tmp/eepy-venv/bin/pytest tests -q
+      - name: Frontend gate (lint + tsc + build)
+        run: |
+          cd frontend
+          npm ci --no-audit --no-fund
+          npm run lint
+          npx tsc --noEmit
+          npm run build
