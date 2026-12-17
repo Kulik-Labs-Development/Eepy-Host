@@ -851,6 +851,25 @@ async def ensure_fresh_token(user: User, template: MCPTemplate,
             logger.warning(f"OAuth: refresh failed for user {user.id} template {template.id}: {exc}")
             raise HTTPException(status_code=409, detail=_refresh_detail(template)) from exc
         fresh = tokens_to_creds(tokens)
+        # Delete-vs-refresh race: the instance row can be removed by the
+        # delete route while the token-endpoint round trip was in flight.
+        # store_tokens would happily recreate it (the fresh-login path),
+        # resurrecting a zombie row with a live token blob and no sidecar.
+        # Re-read and discard the refresh if the row is gone.
+        recheck_db: Session = SessionLocal()
+        try:
+            still_there = (
+                _instance_row_for_owner(recheck_db, user.id, template.id,
+                                        instance_key or None) is not None
+            )
+        finally:
+            recheck_db.close()
+        if not still_there:
+            logger.info(
+                f"OAuth: refresh result discarded, instance deleted mid-refresh "
+                f"(user {user.id} template {template.id})"
+            )
+            raise HTTPException(status_code=409, detail=_refresh_detail(template))
         store_tokens(user.id, template, fresh, instance_key)
         # Return the merged blob, not the token-only dict: every caller
         # passes this straight to bridge_call, and url-templated sidecars
