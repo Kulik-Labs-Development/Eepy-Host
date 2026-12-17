@@ -717,7 +717,12 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
       })}
 
       {editTarget && editTemplate && (
+        // F7: keyed by the edited instance's id — a target change remounts
+        // the wizard, so the form state (initialized once at mount from
+        // initialValues/instanceLabel) can never show one instance's
+        // prefill under another instance's header.
         <MCPConnectionWizard
+          key={editTarget.id}
           templateId={editTemplate.id}
           templateName={editTemplate.name}
           schema={editTemplate.config_schema}
