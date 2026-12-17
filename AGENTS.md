@@ -190,8 +190,8 @@ docker container in production), short-lived and idle-reaped.
   install -r requirements.txt`), not the backend interpreter.
 - Microsoft Clarity is Template #8, same modular pattern from the
   `integrations/clarity-mcp` git submodule (github.com/microsoft/
-  clarity-mcp-server — MIT, TypeScript/Node, 3 tools over the Clarity Data
-  Export API: `query-analytics-dashboard` (natural-language analytics
+  clarity-mcp-server — MIT, TypeScript/Node, 30 tools over the Clarity Data
+  Export API; the three the dashboard leans on: `query-analytics-dashboard` (natural-language analytics
   queries), `list-session-recordings` (filtered recording samples: rage
   clicks, JS errors, dead clicks, geography, devices), and
   `query-documentation-resources`). First integration whose upstream is
@@ -1083,7 +1083,7 @@ these are the items that get skipped):**
        treats as failure IN ADDITION to its generic heuristics (`isError`,
        text starting with `Error`, `401`/`403`). Needed when the upstream
        swallows HTTP failures into a fixed sentence with `isError` still
-       false (Clarity: "An error occurred while fetching the data.") —
+       false (Clarity: "did not accept the Data Export API token") —
        without the marker a bad credential passes the dashboard test.
      - `tool_names` is a best-effort list so the OpenAPI spec has entries
        before discovery (discovery overwrites `discovered_tools` with the real
