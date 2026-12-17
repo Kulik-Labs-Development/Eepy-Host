@@ -896,7 +896,7 @@ All under `/api/mcp` (router prefix in `api/mcp_endpoints.py`):
 | `GET /api/mcp/config/{template_id}/mcp-url?instance=` | Instance-scoped proxy URL (`/inst/{key}` segment for keyed instances) | USER |
 | `POST /api/mcp/config/{template_id}/test?instance=` | Test stored credentials live; the verdict is recorded on the row (`last_error`) | USER / Tool Key |
 | `POST /api/mcp/config/{template_id}/discover?instance=` | Per-user tool discovery: the SAME ephemeral-sidecar tools/list capture the superuser route uses (shared `capture_tools_for_config`), storing the ROW's per-connection capture (`discovered_tools_json`) and returning the `{tool_count, added, removed, changed}` diff against the row's previous capture. Charged on the same per-user budget as the proxy/test; rate-limited 429 when over | USER |
-| `GET /api/mcp/config/{template_id}/usage?instance=` | Per-instance usage stats read off the metering rows: `{template_id, instance_key, calls, responses, series}` — `calls` / `responses` are lifetime counts (`responses` = ok only), `series` is calls per day for the last 30 days (zero-filled, oldest → newest). See "Metering" | USER |
+| `GET /api/mcp/config/{template_id}/usage?instance=` | Per-instance usage stats read off the metering rows: `{template_id, instance_key, calls, responses, series}` — `calls` / `responses` are windowed to the fixed 30-day range (`USAGE_WINDOW_DAYS`; `responses` = ok only), `series` is calls per day for the last 30 days (zero-filled, oldest → newest). See "Metering" | USER |
 | `GET/POST/PUT /api/mcp/proxy/{template_id}/{tool_name}` | The core proxy: decrypt in memory → call upstream → stream back. ALSO bound at `/api/mcp/{template_id}/{tool_name}` (no `proxy` segment) via `mcp_proxy_alias` so pre-fix Open WebUI spec imports (which call the base-URL + path shape) keep working | USER / Tool Key |
 | `POST /api/mcp/mcp` | The native MCP endpoint (AI Platform connector): streamable-HTTP JSON-RPC (`initialize`, `tools/list`, `tools/call`) served by `api/mcp_stream.py` — per-user tool list, proxy-equivalent calls, `eepy__status` built-in. NOT a FastAPI route (ASGI middleware + SDK session manager); see "Native MCP endpoint" below | USER / Tool Key |
 | `GET /api/mcp/asset/{token}` | Signed asset download proxy (`api/signed_files.py`): verifies an HMAC-SHA256 token (900s TTL) and streams the owner's asset upstream — the generic `{url,size,filename}` download primitive (Immich first consumer); 410 on tampered/expired token | public (token in path) |
@@ -1282,8 +1282,10 @@ an oversight — do not "fix" it by converting the routes or queueing the write:
 - **The chart window is FIXED at 30 days** (`USAGE_WINDOW_DAYS`): `series` is 30
   zero-filled per-day counts, oldest → newest, last slot = today (UTC calendar
   days — the same wall clock every other `created_at` uses). `calls` /
-  `responses` are NOT windowed: they are lifetime totals. End users never see
-  more than 30 days of detail.
+  `responses` are windowed by the SAME 30-day start: the card always covers a
+  30-day range and end users never see more (the raw rows retain >= 1 year for
+  billing; the read-time aggregation simply does not sum past the window).
+  LIFETIME totals exist only on the superuser Admin Panel (the next bullet).
 - **The superuser Admin Panel gets its OWN, longer window — the two windows
   are deliberately separate constants.** `GET /superuser/usage/users` and
   `GET /superuser/usage/users/{user_id}` (role enforced server-side via
