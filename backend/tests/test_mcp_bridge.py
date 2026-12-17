@@ -546,7 +546,14 @@ def test_real_happyfox_submodule_subprocess_path(client, auth_user):
 
     template_id = "happyfox-submodule-test"
     fake_upstream_creds = {
-        "HAPPYFOX_DOMAIN": "fake.example.com",
+        # The fake endpoint must be dialable-and-refused, not merely
+        # unresolvable: some resolvers answer even reserved names (one
+        # residential network resolves fake.example.com to a Cloudflare IP
+        # that answers HTTP 530, which the upstream server reports as error
+        # text with isError=false, breaking the assert below). 127.0.0.1:1
+        # is refused on any sane host, forcing the same connection-error
+        # path the test asserts on.
+        "HAPPYFOX_DOMAIN": "127.0.0.1:1",
         "HAPPYFOX_API_KEY": "fake-key",
         "HAPPYFOX_AUTH_CODE": "fake-code",
     }
