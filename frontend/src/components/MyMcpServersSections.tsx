@@ -272,8 +272,12 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
       ? `/api/mcp/proxy/${cfg.template_name}/inst/${cfg.instance_key}`
       : `/api/mcp/proxy/${cfg.template_name}`;
 
+  // F8: the API host, not the frontend host — in the two-host deploy the
+  // page origin (dev.eepy.host) and the API (api.eepy.host) differ, so a
+  // URL built from window.location.origin pointed at the wrong host.
+  // getApiUrl() is the same helper every fetch in this file uses.
   const fullProxyUrl = (cfg: MyConfig) =>
-    typeof window !== 'undefined' ? `${window.location.origin}${proxyPath(cfg)}` : proxyPath(cfg);
+    typeof window !== 'undefined' ? `${getApiUrl()}${proxyPath(cfg)}` : proxyPath(cfg);
 
   const labelOf = (cfg: MyConfig) =>
     cfg.name_display || templates.find((t) => t.id === cfg.template_name)?.name || cfg.template_name;
