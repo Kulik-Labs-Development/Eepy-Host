@@ -289,9 +289,11 @@ export default function MCPConnectionWizard({ templateId, templateName, schema, 
         body: JSON.stringify({
           template_id: templateId,
           // Instance mode upserts THAT instance's row (blank label keeps the
-          // stored one); create mode registers the NEW keyed instance; the
-          // plain connect flow labels the new primary row.
-          display_name: instanceScoped ? label.trim() || undefined : `${templateName} connection`,
+          // stored one); create mode registers the NEW keyed instance. The
+          // plain connect flow omits display_name entirely: the backend
+          // upsert keeps the stored label when it is absent/blank, and a
+          // fresh primary row falls back to the template name on the cards.
+          display_name: instanceScoped ? label.trim() || undefined : undefined,
           ...(instanceScoped
             ? {
                 instance_key: createMode ? targetInstanceKey : (instanceKey || ''),
