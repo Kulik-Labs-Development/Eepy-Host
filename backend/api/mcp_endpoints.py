@@ -1081,9 +1081,13 @@ def register_mcp_config(
         existing.credentials_json = encrypted_blob
         existing.name_display = label or existing.name_display
         existing.is_active = True
-        # A successful save means the user just re-entered credentials: drop any
-        # stale "Error" state the card was showing.
-        existing.last_error = None
+        # Only a credential change clears the card's "Error" state: a
+        # label-only edit-save re-sends the stored credentials unchanged
+        # (the merge above keeps every blank field), so the pill must
+        # survive it. Any-upsert-hit clearing wiped a live error on a
+        # plain rename.
+        if old_creds != creds:
+            existing.last_error = None
         db.commit()
         db.refresh(existing)
         cfg = existing
