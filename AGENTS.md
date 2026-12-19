@@ -1737,8 +1737,15 @@ proxies each `tools/call` to `POST /api/mcp/proxy/{template}/{tool}`):
      URLs, keep ≥13px), `font-body` (prose).
    - Pixel touches: `.pixel-caps` corner rivets (color via
      `[--cap:theme('colors.eepy.…')]`), `.tex-dither` / `.tex-bands` textures,
-     `.text-px` hard text shadow, `steps()` animations (no smooth ease on
-     hovers/presses), hard `shadow-pixel*` (no blurred glows).
+     `.text-px` hard text shadow, hard `shadow-pixel*` (no blurred glows).
+     Hovers and presses are now smooth (the old `steps(2)` press/lift is gone):
+     the `--ease-cozy` token block at the top of `app/globals.css` (`:root`)
+     drives 120ms hover/press — 1px `.lift` rise, `scale(0.98)` `.pressable`
+     — and pins the durations/easings for the state-change motion the
+     remaining phases build on (200ms reveals, 240/300ms view exit/enter).
+     `steps()` survives in the idle decorations only (starfield twinkle,
+     landing float-z glyphs, blink cursor, LED pulse); those are frozen under
+     `prefers-reduced-motion`.
 
 ## Operational Notes
 

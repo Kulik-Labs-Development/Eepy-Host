@@ -10,6 +10,19 @@
 :root {
   --px-shadow: rgba(16, 9, 13, 0.5);
   --cap: theme('colors.eepy.blush');
+
+  /* ANIMATION STANDARD — pinned v1 (ANIMATION.md) */
+  --ease-cozy: cubic-bezier(0.2, 0, 0.2, 1); /* fast-out, slow-in, no overshoot */
+  --dur-hover: 120ms;   /* hover / press feedback        */
+  --dur-reveal: 200ms;  /* state reveal                  */
+  --dur-view-out: 240ms;/* view exit                     */
+  --dur-view-in: 300ms; /* view enter                    */
+  --slide-view: 10px;   /* view slide distance (8-12px)  */
+  --slide-reveal: 6px;
+  --lift: -1px;         /* card hover lift               */
+  --stagger: 24ms;      /* per item, capped below        */
+  --stagger-cap: 240ms;
+  --skeleton-dur: 1.2s; /* loading skeleton cycle        */
 }
 
 html {
@@ -317,12 +330,22 @@ body::after {
       linear-gradient(var(--cap) 0 0) 100% 100% / 7px 7px no-repeat;
   }
 
-  /* Stepped (non-smooth) hover lift for cards. */
+  /* Card hover lift (ANIMATION standard): a 1px rise on the cozy curve,
+     120ms. Border tint and shadow snap — state, not animation. */
   .lift {
-    transition: transform 90ms steps(2), border-color 120ms, box-shadow 90ms steps(2);
+    transition: transform var(--dur-hover) var(--ease-cozy);
   }
   .lift:hover {
-    transform: translateY(-3px);
-    box-shadow: 0 7px 0 0 var(--px-shadow);
+    transform: translateY(var(--lift));
+  }
+
+  /* Press (ANIMATION standard): scale(0.98), 120ms cozy. Defined after the
+     hover rules so a press while hovered lands on pure scale — press
+     replaces, never stacks, the lift. */
+  .pressable {
+    transition: transform var(--dur-hover) var(--ease-cozy);
+  }
+  .pressable:active {
+    transform: scale(0.98);
   }
 }
