@@ -6,6 +6,7 @@ import { Plug, PlugZap, Loader2, Wifi, Bot, Cpu } from 'lucide-react';
 import { getApiUrl } from '@/lib/api';
 import OpenWebUIExportPanel from '@/src/components/OpenWebUIExportPanel';
 import AIPlatformConnectorPanel from '@/src/components/AIPlatformConnectorPanel';
+import AnimatedLink from '@/src/components/AnimatedLink';
 import ZzzLogo from '@/src/components/ZzzLogo';
 
 interface ToolKey {
@@ -131,7 +132,7 @@ export default function OverviewPage() {
   })();
 
   return (
-    <div className="space-y-10 max-w-6xl mx-auto">
+    <div className="vt-main space-y-10 max-w-6xl mx-auto">
       <header className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4 mb-8">
         <div>
           <h2 className="font-pixel font-bold text-2xl sm:text-3xl text-px-sm">
@@ -229,9 +230,9 @@ export default function OverviewPage() {
               </>
             )}
           </p>
-          <a href="/dashboard/servers" className="btn btn-ghost px-5 py-2 text-sm mt-6">
+          <AnimatedLink href="/dashboard/servers" className="btn btn-ghost px-5 py-2 text-sm mt-6">
             Open MCP Servers
-          </a>
+          </AnimatedLink>
         </div>
 
         {/* Quick Actions Card */}
@@ -246,14 +247,14 @@ export default function OverviewPage() {
                 ? [{ label: 'View Debug Log', href: '/dashboard/debug', led: 'bg-eepy-amber' }]
                 : []),
             ].map((action) => (
-              <a
+              <AnimatedLink
                 key={action.label}
                 href={action.href}
                 className="card w-full py-3 px-4 font-body text-sm text-ink-soft hover:border-eepy-blush/70 hover:text-ink transition-colors flex justify-between items-center group"
               >
                 {action.label}
                 <span className={`led ${action.led}`} />
-              </a>
+              </AnimatedLink>
             ))}
           </div>
         </div>

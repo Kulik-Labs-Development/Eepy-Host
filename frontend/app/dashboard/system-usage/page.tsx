@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, AlertTriangle, RefreshCw, Server, Users } from 'lucide-react';
-import Link from 'next/link';
+import AnimatedLink from '@/src/components/AnimatedLink';
 import { useAuth } from '@/context/AuthContext';
 import { getApiUrl } from '@/lib/api';
 
@@ -316,7 +316,7 @@ export default function SystemUsagePage() {
   );
 
   return (
-    <div className="space-y-8 max-w-6xl mx-auto">
+    <div className="vt-main space-y-8 max-w-6xl mx-auto">
       <header className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4">
         <div>
           <h2 className="font-pixel font-bold text-2xl sm:text-3xl text-ink text-px-sm">{isSuper ? 'System Usage' : 'My Sidecars'}</h2>
@@ -347,9 +347,9 @@ export default function SystemUsagePage() {
               System Usage reads from the connection in System Settings — connect Portainer or
               Arcane (URL + API key) and pick the environment there.
             </p>
-            <Link href="/dashboard/settings" className="btn btn-blush">
+            <AnimatedLink href="/dashboard/settings" className="btn btn-blush">
               Open System Settings
-            </Link>
+            </AnimatedLink>
           </div>
         ) : (
           <div className="panel pixel-caps p-8 space-y-4 [--cap:theme('colors.eepy.ember')]">
@@ -372,9 +372,9 @@ export default function SystemUsagePage() {
               ))}
             </ul>
             <div>
-              <Link href="/dashboard/settings" className="btn btn-blush">
+              <AnimatedLink href="/dashboard/settings" className="btn btn-blush">
                 Open System Settings
-              </Link>
+              </AnimatedLink>
             </div>
           </div>
         ))}

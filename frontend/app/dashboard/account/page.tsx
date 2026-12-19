@@ -168,7 +168,7 @@ export default function AccountPage() {
   };
 
   return (
-    <div className="space-y-8 max-w-6xl mx-auto">
+    <div className="vt-main space-y-8 max-w-6xl mx-auto">
       <header className="mb-8 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4">
         <div>
           <h2 className="font-pixel font-bold text-2xl sm:text-3xl text-ink text-px-sm">Account Profile</h2>

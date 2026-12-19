@@ -349,3 +349,61 @@ body::after {
     transform: scale(0.98);
   }
 }
+
+
+/* ---------------------------------------------------------------------------
+ * View transitions (ANIMATION standard): the route swap is a 240ms exit +
+ * 300ms enter, a 10px slide on the cozy curve — on the NAMED content root
+ * only (.vt-main, view-transition-name: eepy-main). The root snapshots stay
+ * static, so the persistent shell (sidebar, starfield backdrop, scanlines)
+ * never moves or shimmers; only the content area plays.
+ * Triggered from JS via withViewTransition() (src/lib/useViewTransition.ts);
+ * browser back/forward plays natively off the same name.
+ * ------------------------------------------------------------------------- */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+}
+::view-transition-group(root) {
+  animation: none;
+}
+::view-transition-group(eepy-main) {
+  animation: none;
+}
+::view-transition-old(eepy-main) {
+  animation: eepy-leave var(--dur-view-out) var(--ease-cozy);
+}
+::view-transition-new(eepy-main) {
+  animation: eepy-enter var(--dur-view-in) var(--ease-cozy);
+}
+@keyframes eepy-leave {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(calc(var(--slide-view) * -1));
+  }
+}
+@keyframes eepy-enter {
+  from {
+    opacity: 0;
+    transform: translateY(var(--slide-view));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Restraint rule 4 — transitions never block input: let pointer events pass
+   through the transition overlay to the live page underneath. */
+::view-transition {
+  pointer-events: none;
+}
+
+/* The named content root (each dashboard page's root div). */
+.vt-main {
+  view-transition-name: eepy-main;
+}

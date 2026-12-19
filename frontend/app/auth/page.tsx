@@ -5,6 +5,7 @@ import { Lock, User, Mail, Loader2, Eye, EyeOff, Sparkles } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { getApiUrl } from '@/lib/api';
 import { nextParamFromLocation } from '@/lib/auth-redirect';
+import { withViewTransition } from '@/src/lib/useViewTransition';
 import { useRouter } from 'next/navigation';
 import ZzzLogo from '@/src/components/ZzzLogo';
 
@@ -61,7 +62,7 @@ export default function AuthPage() {
         // default and is left alone. When the dashboard guard bounced this
         // visitor here, steer them on to the page they were originally headed for
         // instead of stopping at the overview.
-        if (nextPath) router.replace(nextPath);
+        if (nextPath) withViewTransition(() => router.replace(nextPath));
       } else {
         // Sign-up returns no token (the backend hands back a user id only), so
         // there is nothing to authenticate with yet and no session to redirect

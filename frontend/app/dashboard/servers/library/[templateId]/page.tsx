@@ -7,7 +7,7 @@
 
 import { use, useEffect, useState } from 'react';
 import Image from 'next/image';
-import Link from 'next/link';
+import AnimatedLink from '@/src/components/AnimatedLink';
 import {
   ArrowLeft,
   Check,
@@ -91,10 +91,10 @@ export default function MCPTemplateInfoPage({ params }: Props) {
   const prose = descriptionWithoutNotice(template?.description);
 
   return (
-    <div className="space-y-6 max-w-3xl mx-auto">
-      <Link href="/dashboard/servers/library" className="btn btn-ghost px-4 py-2 text-sm">
+    <div className="vt-main space-y-6 max-w-3xl mx-auto">
+      <AnimatedLink href="/dashboard/servers/library" className="btn btn-ghost px-4 py-2 text-sm">
         <ArrowLeft size={16} /> Back to MCP Library
-      </Link>
+      </AnimatedLink>
 
       {loading ? (
         <div className="flex items-center justify-center py-24 text-ink-faint">
@@ -159,9 +159,9 @@ export default function MCPTemplateInfoPage({ params }: Props) {
                   <span className="chip chip-sage justify-center py-2">
                     <Check size={14} /> Connected
                   </span>
-                  <Link href="/dashboard/servers" className="btn btn-ghost px-4 py-2 text-sm">
+                  <AnimatedLink href="/dashboard/servers" className="btn btn-ghost px-4 py-2 text-sm">
                     Manage in My MCP Servers
-                  </Link>
+                  </AnimatedLink>
                 </>
               ) : (
                 <button onClick={() => setWizardOpen(true)} className="btn btn-blush px-6 py-2.5 text-sm">

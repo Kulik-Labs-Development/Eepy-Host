@@ -175,7 +175,7 @@ export default function SettingsPage() {
   const isPortainer = backend === 'portainer';
 
   return (
-    <div className="space-y-8 max-w-3xl mx-auto">
+    <div className="vt-main space-y-8 max-w-3xl mx-auto">
       <header className="mb-8">
         <h2 className="font-pixel font-bold text-3xl text-ink text-px-sm">System Settings</h2>
         <p className="text-ink-dim font-body text-sm mt-1">Fine-tune your cozy infrastructure.</p>

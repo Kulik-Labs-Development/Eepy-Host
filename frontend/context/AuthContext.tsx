@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import { withViewTransition } from '@/src/lib/useViewTransition';
 
 interface AuthUser {
   username: string;
@@ -42,7 +43,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem('eepy_user', JSON.stringify(newUser));
     setToken(newToken);
     setUser(newUser);
-    router.push('/dashboard');
+    // View-enter into the dashboard when the browser supports it (graceful
+    // instant nav otherwise — see src/lib/useViewTransition.ts). The logout
+    // push to '/' deliberately stays plain: the landing page has no named
+    // content root, so there is nothing to animate out.
+    withViewTransition(() => router.push('/dashboard'));
   };
 
   const logout = () => {

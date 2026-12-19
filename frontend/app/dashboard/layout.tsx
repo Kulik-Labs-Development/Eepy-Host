@@ -5,7 +5,7 @@ import { useAuth } from '@/context/AuthContext';
 import { usePathname, useRouter } from 'next/navigation';
 import { authUrlFor, currentPathWithQuery, hasStoredSession } from '@/lib/auth-redirect';
 import { LogOut, LayoutDashboard, Server, Library, UserCircle, Settings, Building2, Terminal, Activity, Menu, X } from 'lucide-react';
-import Link from 'next/link';
+import AnimatedLink from '@/src/components/AnimatedLink';
 import ZzzLogo from '@/src/components/ZzzLogo';
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
@@ -112,7 +112,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     // highlighted on every /dashboard/* sub-page.
     const isActive = pathname === item.path;
     return (
-      <Link key={item.label} href={item.path}>
+      <AnimatedLink key={item.label} href={item.path}>
         <div
           className={`w-full flex items-center gap-3 px-3 py-2.5 font-pixel font-bold text-sm border-2 transition-colors ${
             isActive
@@ -122,7 +122,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         >
           {item.icon} {item.label}
         </div>
-      </Link>
+      </AnimatedLink>
     );
   });
 
