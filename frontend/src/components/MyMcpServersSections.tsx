@@ -20,7 +20,7 @@
 // instances, and the /inst/{key} segment in the proxy URL it displays. The MCP
 // Library tab is a different mode of MCPServersPanel and is untouched.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import {
@@ -41,6 +41,9 @@ import {
 import { getApiUrl } from '@/lib/api';
 import { authHeaders, exposureNotice, templateIcon, type Template } from '@/lib/mcp';
 import MCPConnectionWizard from '@/src/components/MCPConnectionWizard';
+import Reveal from '@/src/components/Reveal';
+import { Skel, SkelLine } from '@/src/components/Skeleton';
+import { useStaggerIn } from '@/src/lib/useStaggerIn';
 
 export interface MyConfig {
   id: number;
@@ -107,6 +110,8 @@ interface Props {
   loading: boolean;
   /** Reload configs + templates (after a save, a disconnect, a discovery). */
   onChanged: () => void;
+  /** Stagger replay key (bumped by the panel on first load / Refresh). */
+  staggerPlay: number;
 }
 
 // Status pill presentation (the .led square + the chip color per state).
@@ -191,7 +196,7 @@ function UsageChart({ series }: { series: number[] | null }) {
   );
 }
 
-export default function MyMcpServersSections({ configs, templates, loading, onChanged }: Props) {
+export default function MyMcpServersSections({ configs, templates, loading, staggerPlay, onChanged }: Props) {
   // Per-instance UI state. It lives here (not in the parent's fetch cycle) so a
   // list refresh does not reset the open/closed stats blocks or the results.
   const [statuses, setStatuses] = useState<Record<number, string>>({});
@@ -263,6 +268,13 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
     );
     return out;
   }, [configs, templates]);
+
+  // Grid stagger (ANIMATION standard): sections + cards are one wave
+  // (24ms/item, capped at 240ms). It plays when staggerPlay changes (first
+  // load / explicit Refresh) - never on a data-only change, and the
+  // per-instance state that survives refresh is untouched by it.
+  const sectionRootRef = useRef<HTMLDivElement>(null);
+  useStaggerIn(sectionRootRef, staggerPlay, groups.length + configs.length);
 
   const queryFor = (cfg: MyConfig) =>
     cfg.instance_key ? `?instance=${encodeURIComponent(cfg.instance_key)}` : '';
@@ -441,10 +453,35 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
   };
 
   if (loading && configs.length === 0) {
+    // Content-sized: two section skeletons with card rows matching the
+    // resolved section/card shape, so swapping in the real data shifts
+    // nothing.
     return (
-      <div className="flex items-center justify-center py-24 text-ink-faint">
-        <Loader2 className="animate-spin mr-3" size={20} />
-        <span className="font-pixel font-bold">Loading integrations...</span>
+      <div className="space-y-5" aria-hidden="true">
+        {[0, 1].map((s) => (
+          <div key={s} className="panel pixel-caps p-4 sm:p-6 [--cap:theme('colors.eepy.sage')]">
+            <div className="space-y-4">
+              <div className="card p-4 sm:p-5">
+                <div className="flex items-start gap-3 mb-3">
+                  <Skel className="w-11 h-11 shrink-0" />
+                  <div className="flex-1 space-y-2">
+                    <Skel className="h-5 w-1/3" />
+                    <SkelLine width="50%" />
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 mb-3">
+                  <Skel className="h-7 w-28" />
+                  <Skel className="h-7 w-20" />
+                  <Skel className="h-7 w-16" />
+                </div>
+                <div className="flex items-center gap-2">
+                  <Skel className="h-9 flex-1" />
+                  <Skel className="w-9 h-9 shrink-0" />
+                </div>
+              </div>
+            </div>
+          </div>
+        ))}
       </div>
     );
   }
@@ -494,7 +531,7 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
     const discovery = cfg.discovery_state ? DISCOVERY_STYLE[cfg.discovery_state] : undefined;
 
     return (
-      <div key={cfg.id} className="card lift p-4 sm:p-5">
+      <div key={cfg.id} data-stagger className="stagger card lift p-4 sm:p-5">
         <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3 mb-3">
           <div className="flex items-start gap-3 min-w-0">
             <span className="well w-11 h-11 shrink-0 flex items-center justify-center">
@@ -596,17 +633,19 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
         </div>
 
         {result && (
-          <p
-            className={`text-sm mt-3 p-2.5 font-body border-l-4 ${
-              result.status === 'ok'
-                ? 'text-eepy-sage border-eepy-sage bg-eepy-sage/5'
-                : result.status === 'running'
-                  ? 'text-ink-soft border-night-border bg-night-raise/40'
-                  : 'text-eepy-ember border-eepy-ember bg-eepy-ember/5'
-            }`}
-          >
-            {result.detail}
-          </p>
+          <Reveal>
+            <p
+              className={`text-sm mt-3 p-2.5 font-body border-l-4 ${
+                result.status === 'ok'
+                  ? 'text-eepy-sage border-eepy-sage bg-eepy-sage/5'
+                  : result.status === 'running'
+                    ? 'text-ink-soft border-night-border bg-night-raise/40'
+                    : 'text-eepy-ember border-eepy-ember bg-eepy-ember/5'
+              }`}
+            >
+              {result.detail}
+            </p>
+          </Reveal>
         )}
 
         <div className="mt-4">
@@ -617,7 +656,7 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
             {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />} Previous 30 day stats
           </button>
           {open && (
-            <div className="mt-3">
+            <Reveal className="mt-3">
               <div className="flex gap-3 flex-wrap mb-3">
                 <div className="well pixel-caps p-3 min-w-32 [--cap:theme('colors.eepy.sage')]">
                   <span className="label-pixel">Connection age</span>
@@ -655,14 +694,14 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
                 </button>
               </div>
               {chartOpen[cfg.id] && (
-                <>
+                <Reveal>
                   <span className="label-pixel">API calls (by day)</span>
                   <div className="well pixel-caps p-3 [--cap:theme('colors.eepy.lilac')]">
                     <UsageChart series={stats?.series ?? null} />
                   </div>
-                </>
+                </Reveal>
               )}
-            </div>
+            </Reveal>
           )}
         </div>
       </div>
@@ -674,7 +713,7 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
     : undefined;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5" ref={sectionRootRef}>
       {groups.map((group) => {
         const icon = templateIcon(group.templateId);
         const multi = group.rows.length > 1;
@@ -695,7 +734,8 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
         return (
           <section
             key={group.templateId}
-            className="panel pixel-caps p-4 sm:p-6 [--cap:theme('colors.eepy.sage')]"
+            data-stagger
+            className="stagger panel pixel-caps p-4 sm:p-6 [--cap:theme('colors.eepy.sage')]"
           >
             {multi ? (
               <div className="flex items-center gap-3 flex-wrap mb-4">

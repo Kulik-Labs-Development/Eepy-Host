@@ -14,6 +14,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Filter } from 'lucide-react';
+import Reveal from '@/src/components/Reveal';
 
 export interface CategoryCount {
   category: string; // the full config_schema.category string
@@ -116,8 +117,11 @@ export default function QuickFilters({ categories, selected, total, resultCount,
         )}
       </button>
 
+      {/* The chip band is a state reveal: the container resize is instant
+          (in-flow, as always), the content fades + slides 6px, 200ms. */}
       {open && (
-        <div className="w-full panel pixel-caps p-3 [--cap:theme('colors.eepy.blush')]">
+        <Reveal className="w-full">
+          <div className="panel pixel-caps p-3 [--cap:theme('colors.eepy.blush')]">
           <div className="flex items-center gap-2 mb-2.5">
             <span className="font-pixel font-bold text-[12.5px] text-ink">Quick Filters</span>
             {activeCount > 0 && (
@@ -149,7 +153,8 @@ export default function QuickFilters({ categories, selected, total, resultCount,
               </button>
             ))}
           </div>
-        </div>
+          </div>
+        </Reveal>
       )}
     </div>
   );

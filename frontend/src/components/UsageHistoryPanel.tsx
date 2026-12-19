@@ -27,6 +27,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, BarChart3, Crown, Loader2, RefreshCw } from 'lucide-react';
 import { getApiUrl } from '@/lib/api';
 import { authHeaders } from '@/lib/mcp';
+import { Skel, SkelLine } from '@/src/components/Skeleton';
 
 interface UsageTemplateRow {
   template_id: string;
@@ -315,9 +316,25 @@ export default function UserUsageDrilldown({ userId, onClose, onPremiumChange }:
           <button onClick={loadDetail} className="btn btn-ghost px-4 py-2 text-xs">Try Again</button>
         </div>
       ) : detailLoading && !detail ? (
-        <div className="p-10 text-center flex flex-col items-center gap-4">
-          <Loader2 size={28} className="text-eepy-blush animate-spin" />
-          <p className="text-ink-faint font-body text-sm italic">Pulling the user&apos;s history from the metering rows...</p>
+        /* Content-sized: the real six-StatBox row + the daily-calls well,
+           so resolving the history shifts nothing. */
+        <div aria-hidden="true">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="card p-3 min-w-0">
+                <SkelLine width="70%" className="mb-1.5" />
+                <Skel className="h-7 w-2/3" />
+              </div>
+            ))}
+          </div>
+          <div className="well p-4">
+            <div className="flex items-center justify-between gap-3 mb-2">
+              <Skel className="h-5 w-[120px]" />
+              <Skel className="h-7 w-24" />
+            </div>
+            <Skel className="h-28 w-full" />
+            <SkelLine width="80%" className="mt-2" />
+          </div>
         </div>
       ) : detail ? (
         <>

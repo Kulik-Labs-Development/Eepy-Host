@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { Users, Activity, ShieldAlert, RefreshCw, Loader2, Search, ChevronDown, Trash2 } from 'lucide-react';
 import { getApiUrl } from '@/lib/api';
+import Reveal from '@/src/components/Reveal';
 import UserUsageDrilldown, { PremiumChip, fmtNum, fmtRate, relAgo } from '@/src/components/UsageHistoryPanel';
 
 // Admin Panel (superuser). The 12-13 23:45 beat in the UI Update thread
@@ -408,13 +409,17 @@ export default function AdminPanelPage() {
             lifetime totals + per-template/per-tool breakdowns + the 90-day
             daily chart, with the premium toggle. Sits under the directory so
             the list stays in context. */}
+        {/* In-page reveal (not a route swap): the drill-down swaps in over
+            the directory at 200ms; closing it unmounts instantly. */}
         {selectedUserId !== null && (
-          <UserUsageDrilldown
-            key={selectedUserId}
-            userId={selectedUserId}
-            onClose={() => setSelectedUserId(null)}
-            onPremiumChange={applyPremium}
-          />
+          <Reveal>
+            <UserUsageDrilldown
+              key={selectedUserId}
+              userId={selectedUserId}
+              onClose={() => setSelectedUserId(null)}
+              onPremiumChange={applyPremium}
+            />
+          </Reveal>
         )}
       </section>
     </div>

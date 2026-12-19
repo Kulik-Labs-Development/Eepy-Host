@@ -23,6 +23,8 @@ import {
   Plus,
 } from 'lucide-react';
 import { getApiUrl } from '@/lib/api';
+import { useModalPhase } from '@/src/components/Reveal';
+import { Skel } from '@/src/components/Skeleton';
 
 interface Props {
   onClose: () => void;
@@ -58,6 +60,9 @@ export default function AIPlatformConnectorPanel({ onClose }: Props) {
   const [revealBusy, setRevealBusy] = useState(false);
   const [revealError, setRevealError] = useState('');
   const [revealedKey, setRevealedKey] = useState<string | null>(null);
+
+  // Modal view enter/exit (300ms in / 240ms out, ANIMATION standard).
+  const { phase, handleClose } = useModalPhase();
 
   const mcpUrl = `${getApiUrl()}/api/mcp/mcp`;
 
@@ -217,8 +222,8 @@ export default function AIPlatformConnectorPanel({ onClose }: Props) {
   ];
 
   return (
-    <div className="fixed inset-0 bg-night-deep/80 flex items-end sm:items-center justify-center sm:p-4 z-[999] backdrop-blur-sm">
-      <div className="panel pixel-caps border-eepy-sage/60 p-4 sm:p-6 max-w-2xl w-full relative shadow-pixel-lg max-h-[92vh] overflow-y-auto [--cap:theme('colors.eepy.sage')]">
+    <div className={`fixed inset-0 bg-night-deep/80 flex items-end sm:items-center justify-center sm:p-4 z-[999] backdrop-blur-sm modal-veil-${phase}`}>
+      <div className={`panel pixel-caps border-eepy-sage/60 p-4 sm:p-6 max-w-2xl w-full relative shadow-pixel-lg max-h-[92vh] overflow-y-auto [--cap:theme('colors.eepy.sage')] vt-modal-${phase}`}>
         <header className="flex items-center justify-between mb-5 pb-4 border-b-2 border-night-line gap-3">
           <div>
             <h2 className="font-pixel font-bold text-base sm:text-lg flex items-center gap-2 text-ink">
@@ -228,7 +233,7 @@ export default function AIPlatformConnectorPanel({ onClose }: Props) {
               Native Model Context Protocol - opencode, Claude Desktop, Cursor and more.
             </p>
           </div>
-          <button onClick={onClose} className="btn-icon shrink-0" aria-label="Close">
+          <button onClick={() => handleClose(onClose)} className="btn-icon shrink-0" aria-label="Close">
             <X size={16} />
           </button>
         </header>
@@ -304,6 +309,21 @@ export default function AIPlatformConnectorPanel({ onClose }: Props) {
             </p>
           )}
 
+          {loading && keys.length === 0 && (
+            <div className="mt-4 space-y-2" aria-hidden="true">
+              <p className="text-[13px] font-console text-ink-dim">Your Eepy API keys</p>
+              {Array.from({ length: 3 }).map((_, i) => (
+                <div key={i} className="card flex items-center justify-between px-3 py-2 gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Skel className="w-2.5 h-2.5 shrink-0" />
+                    <Skel className="h-4 w-1/4" />
+                    <Skel className="h-4 w-1/3" />
+                  </div>
+                  <Skel className="w-9 h-9 shrink-0" />
+                </div>
+              ))}
+            </div>
+          )}
           {keys.length > 0 && (
             <div className="mt-4 space-y-2">
               <p className="text-[13px] font-console text-ink-dim">Your Eepy API keys</p>

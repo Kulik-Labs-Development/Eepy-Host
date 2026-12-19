@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { Settings, Lock, PlugZap, Save } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { getApiUrl } from '@/lib/api';
+import Reveal from '@/src/components/Reveal';
 
 type Backend = 'portainer' | 'arcane';
 
@@ -305,15 +306,16 @@ export default function SettingsPage() {
           )}
         </div>
 
-        {/* Status line (test result / save result / error). */}
+        {/* Status line (test result / save result / error) - appears as a
+            state reveal; value-to-value updates swap instantly (data wins). */}
         {status && (
-          <div
+          <Reveal
             className={`card px-3 py-2 text-sm font-body ${
               status.kind === 'ok' ? 'text-eepy-sage' : 'text-eepy-ember border-eepy-ember/50'
             }`}
           >
             {status.text}
-          </div>
+          </Reveal>
         )}
 
         <div className="flex flex-wrap gap-3 pt-2">

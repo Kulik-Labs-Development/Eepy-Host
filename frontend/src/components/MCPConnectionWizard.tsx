@@ -9,6 +9,7 @@ import { useState } from 'react';
 import { X, KeyRound, Eye, EyeOff, Loader2, CheckCircle2, ShieldCheck } from 'lucide-react';
 import { getApiUrl } from '@/lib/api';
 import Alert from '@/src/components/Alert';
+import { useModalPhase } from '@/src/components/Reveal';
 
 export interface SchemaProperty {
   type?: string;
@@ -74,6 +75,11 @@ export default function MCPConnectionWizard({ templateId, templateName, schema, 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [oauthDone, setOauthDone] = useState(false);
+
+  // Modal view enter/exit (300ms in / 240ms out, ANIMATION standard). The
+  // busy buttons keep their in-button spinners (the standard covers content
+  // loading, not in-button busy states).
+  const { phase, handleClose } = useModalPhase();
 
   const properties = schema?.properties || {};
   const required = new Set(schema?.required || Object.keys(properties).filter((k) => properties[k].required));
@@ -324,8 +330,8 @@ export default function MCPConnectionWizard({ templateId, templateName, schema, 
   };
 
   return (
-    <div className="fixed inset-0 bg-night-deep/80 flex items-end sm:items-center justify-center sm:p-4 z-[999] backdrop-blur-sm">
-      <div className="panel pixel-caps border-eepy-blush/70 p-4 sm:p-6 max-w-md w-full relative shadow-pixel-lg max-h-[92vh] overflow-y-auto [--cap:theme('colors.eepy.pink')]">
+    <div className={`fixed inset-0 bg-night-deep/80 flex items-end sm:items-center justify-center sm:p-4 z-[999] backdrop-blur-sm modal-veil-${phase}`}>
+      <div className={`panel pixel-caps border-eepy-blush/70 p-4 sm:p-6 max-w-md w-full relative shadow-pixel-lg max-h-[92vh] overflow-y-auto [--cap:theme('colors.eepy.pink')] vt-modal-${phase}`}>
         <header className="flex items-center justify-between mb-6 pb-4 border-b-2 border-night-line gap-3">
           <div className="min-w-0">
             <h2 className="font-pixel font-bold text-base sm:text-lg flex items-center gap-2 text-ink">
@@ -340,7 +346,7 @@ export default function MCPConnectionWizard({ templateId, templateName, schema, 
                 : 'Credentials are encrypted at rest (Fernet) on the server.'}
             </p>
           </div>
-          <button onClick={onClose} className="btn-icon shrink-0" aria-label="Close">
+          <button onClick={() => handleClose(onClose)} className="btn-icon shrink-0" aria-label="Close">
             <X size={16} />
           </button>
         </header>

@@ -408,3 +408,94 @@ body::after {
 .vt-main {
   view-transition-name: eepy-main;
 }
+
+
+/* ---------------------------------------------------------------------------
+ * Loading skeletons (ANIMATION standard, pattern: loading skeleton).
+ * Content-sized blocks — one row per real row — so resolving never shifts
+ * layout. The pulse is the pinned 1.2s opacity cycle (1 -> 0.45 -> 1) on
+ * the cozy curve; the blocks borrow the night-raise/night-line surface
+ * pair so a skeleton sits in the well/card it replaces.
+ * ------------------------------------------------------------------------- */
+.skel {
+  background: theme('colors.night.raise');
+  border: 2px solid theme('colors.night.line');
+  animation: skel-pulse var(--skeleton-dur) var(--ease-cozy) infinite;
+}
+@keyframes skel-pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * Grid stagger (ANIMATION standard): 24ms/item fade + 8px rise, capped at
+ * 240ms total delay (driven by useStaggerIn). Three states:
+ *   .stagger            hidden (pre-wave / reset)
+ *   .stagger.stagger-in the 200ms wave (inline transition-delay per item)
+ *   .stagger.stagger-done settled — no transition of its own, so the
+ *                        element's hover transitions (120ms .lift) rule again
+ * ------------------------------------------------------------------------- */
+.stagger {
+  opacity: 0;
+  transform: translateY(8px);
+}
+.stagger.stagger-in {
+  opacity: 1;
+  transform: none;
+  transition: opacity var(--dur-reveal) var(--ease-cozy), transform var(--dur-reveal) var(--ease-cozy);
+}
+.stagger.stagger-done {
+  opacity: 1;
+  transform: none;
+}
+
+/* ---------------------------------------------------------------------------
+ * State reveal (ANIMATION standard): the container resize is instant (the
+ * parent mounts/unmounts), the content fades + slides 6px, 200ms cozy.
+ * Mount plays the reveal (double rAF arms it); unmount is instant.
+ * ------------------------------------------------------------------------- */
+.reveal {
+  opacity: 0;
+  transform: translateY(var(--slide-reveal));
+}
+.reveal.reveal-in {
+  opacity: 1;
+  transform: none;
+  transition: opacity var(--dur-reveal) var(--ease-cozy), transform var(--dur-reveal) var(--ease-cozy);
+}
+
+/* ---------------------------------------------------------------------------
+ * Modal view enter/exit (ANIMATION standard): 300ms enter, 240ms exit.
+ * The panel slides + fades (vt-modal-*), the overlay crossfades
+ * (modal-veil-*); driven by useModalPhase (src/components/Reveal.tsx).
+ * Phases: pre (hidden, no transition) -> in (enter) -> out (exit).
+ * ------------------------------------------------------------------------- */
+.vt-modal-pre {
+  opacity: 0;
+  transform: translateY(var(--slide-view));
+}
+.vt-modal-in {
+  opacity: 1;
+  transform: none;
+  transition: opacity var(--dur-view-in) var(--ease-cozy), transform var(--dur-view-in) var(--ease-cozy);
+}
+.vt-modal-out {
+  opacity: 0;
+  transform: translateY(calc(var(--slide-view) * -1));
+  transition: opacity var(--dur-view-out) var(--ease-cozy), transform var(--dur-view-out) var(--ease-cozy);
+}
+.modal-veil-pre {
+  opacity: 0;
+}
+.modal-veil-in {
+  opacity: 1;
+  transition: opacity var(--dur-view-in) var(--ease-cozy);
+}
+.modal-veil-out {
+  opacity: 0;
+  transition: opacity var(--dur-view-out) var(--ease-cozy);
+}

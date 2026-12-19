@@ -5,14 +5,13 @@
 // server code Eepy runs), and the Connect action. Reached from each
 // library card (icon, name, or the info button).
 
-import { use, useEffect, useState } from 'react';
+import { use, useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import AnimatedLink from '@/src/components/AnimatedLink';
 import {
   ArrowLeft,
   Check,
   ExternalLink,
-  Loader2,
   PlugZap,
   ShieldCheck,
 } from 'lucide-react';
@@ -27,6 +26,8 @@ import {
 } from '@/lib/mcp';
 import Alert from '@/src/components/Alert';
 import MCPConnectionWizard from '@/src/components/MCPConnectionWizard';
+import { Skel, SkelLine } from '@/src/components/Skeleton';
+import { useStaggerIn } from '@/src/lib/useStaggerIn';
 
 interface Props {
   params: Promise<{ templateId: string }>;
@@ -40,6 +41,13 @@ export default function MCPTemplateInfoPage({ params }: Props) {
   const [error, setError] = useState('');
   const [connected, setConnected] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
+
+  // The detail panel is the focal stagger layer: the wave plays once the
+  // template resolves (staggerPlay bumps there) and never again - a data
+  // change wins, per the standard.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [staggerPlay, setStaggerPlay] = useState(0);
+  useStaggerIn(rootRef, staggerPlay, template ? 1 : 0);
 
   useEffect(() => {
     let cancelled = false;
@@ -63,6 +71,7 @@ export default function MCPTemplateInfoPage({ params }: Props) {
           return;
         }
         setTemplate(found);
+        setStaggerPlay((p) => p + 1);
         if (cfgRes.ok) {
           const cfgData = await cfgRes.json();
           const configs: { template_name: string; is_active: boolean }[] = Array.isArray(cfgData)
@@ -91,21 +100,36 @@ export default function MCPTemplateInfoPage({ params }: Props) {
   const prose = descriptionWithoutNotice(template?.description);
 
   return (
-    <div className="vt-main space-y-6 max-w-3xl mx-auto">
+    <div className="vt-main space-y-6 max-w-3xl mx-auto" ref={rootRef}>
       <AnimatedLink href="/dashboard/servers/library" className="btn btn-ghost px-4 py-2 text-sm">
         <ArrowLeft size={16} /> Back to MCP Library
       </AnimatedLink>
 
       {loading ? (
-        <div className="flex items-center justify-center py-24 text-ink-faint">
-          <Loader2 className="animate-spin mr-3" size={20} />
-          <span className="font-pixel font-bold">Loading integration...</span>
+        /* Content-sized detail skeleton: the real panel's shape (80px icon
+           well, title, chip row, prose lines, action row), so the resolve
+           shifts nothing. */
+        <div className="panel pixel-caps p-4 sm:p-6 md:p-8 [--cap:theme('colors.eepy.blush')]" aria-hidden="true">
+          <div className="flex flex-col sm:flex-row gap-5 sm:items-start mb-6">
+            <Skel className="w-20 h-20 shrink-0" />
+            <div className="flex-1 space-y-3 min-w-0">
+              <Skel className="h-7 w-1/2" />
+              <Skel className="h-7 w-32" />
+              <SkelLine width="80%" />
+            </div>
+          </div>
+          <SkelLine width="100%" className="mb-2" />
+          <SkelLine width="55%" className="mb-6" />
+          <div className="flex flex-col sm:flex-row sm:items-center items-stretch gap-3">
+            <Skel className="h-10 w-36 shrink-0" />
+            <SkelLine width="50%" />
+          </div>
         </div>
       ) : error ? (
         <div className="panel p-6 text-ink-dim font-body text-sm">{error}</div>
       ) : (
         template && (
-          <section className="panel pixel-caps p-4 sm:p-6 md:p-8 [--cap:theme('colors.eepy.blush')]">
+          <section data-stagger className="stagger panel pixel-caps p-4 sm:p-6 md:p-8 [--cap:theme('colors.eepy.blush')]">
             <div className="flex flex-col sm:flex-row gap-5 sm:items-start mb-6">
               <div className="well relative w-20 h-20 shrink-0 p-1.5">
                 {icon ? (

@@ -5,6 +5,7 @@ import { Activity, AlertTriangle, RefreshCw, Server, Users } from 'lucide-react'
 import AnimatedLink from '@/src/components/AnimatedLink';
 import { useAuth } from '@/context/AuthContext';
 import { getApiUrl } from '@/lib/api';
+import { Skel, SkelLine } from '@/src/components/Skeleton';
 
 interface EnvInfo {
   id: number;
@@ -97,6 +98,40 @@ function fmtExpires(expires_at: number | null | undefined): string {
 
 function rowKey(row: UsageRow): string {
   return row.id ?? row.name;
+}
+
+// Five skeleton rows at the real column set for one usage table (the header
+// row keeps the real thead height; the cell skels keep the real row height),
+// so the first poll resolving shifts nothing. The 10s poll itself never
+// re-skeletons or re-staggers (data wins - restraint rule 5).
+function TableSkeleton({ kind, showOwner }: { kind: 'platform' | 'sidecars'; showOwner: boolean }) {
+  const cols = kind === 'platform' ? 7 : showOwner ? 10 : 9;
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-left font-body text-sm">
+        <thead className="bg-night-deep/40 text-ink-dim uppercase text-[11px] font-pixel tracking-widest">
+          <tr>
+            {Array.from({ length: cols }).map((_, c) => (
+              <th key={c} className="px-4 py-3 font-bold">
+                <SkelLine width="80%" />
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-night-line">
+          {Array.from({ length: 5 }).map((_, r) => (
+            <tr key={r}>
+              {Array.from({ length: cols }).map((_, c) => (
+                <td key={c} className={`px-4 py-3 ${c === 0 ? 'max-w-[240px]' : 'whitespace-nowrap'}`}>
+                  <Skel className="h-4 w-full" />
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 function statePill(row: UsageRow) {
@@ -397,9 +432,25 @@ export default function SystemUsagePage() {
       )}
 
       {!prompt && !data && !error ? (
-        <div className="p-12 text-center flex flex-col items-center gap-4">
-          <RefreshCw size={32} className="text-eepy-lilac animate-spin" />
-          <p className="text-ink-faint font-body text-sm italic">Sampling the environment...</p>
+        /* Content-sized: the real panel/tables with five skeleton rows each,
+           so the first sample resolving shifts nothing. */
+        <div aria-hidden="true">
+          {isSuper && (
+            <div className="panel overflow-hidden mb-8">
+              <div className="p-4 sm:p-5 border-b-2 border-night-line bg-night-deep/40">
+                <Skel className="h-6 w-48" />
+                <SkelLine width="60%" className="mt-1.5" />
+              </div>
+              <TableSkeleton kind="platform" showOwner={false} />
+            </div>
+          )}
+          <div className="panel overflow-hidden">
+            <div className="p-4 sm:p-5 border-b-2 border-night-line bg-night-deep/40">
+              <Skel className="h-6 w-40" />
+              <SkelLine width="70%" className="mt-1.5" />
+            </div>
+            <TableSkeleton kind="sidecars" showOwner={isSuper} />
+          </div>
         </div>
       ) : (
         !prompt && data && (

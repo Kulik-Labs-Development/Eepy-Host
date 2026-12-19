@@ -7,6 +7,7 @@ import { getApiUrl } from '@/lib/api';
 import { nextParamFromLocation } from '@/lib/auth-redirect';
 import { withViewTransition } from '@/src/lib/useViewTransition';
 import { useRouter } from 'next/navigation';
+import Reveal from '@/src/components/Reveal';
 import ZzzLogo from '@/src/components/ZzzLogo';
 
 export default function AuthPage() {
@@ -107,7 +108,9 @@ export default function AuthPage() {
         </div>
 
         {success ? (
-          <div className="panel pixel-caps p-6 sm:p-8 space-y-6 text-center [--cap:theme('colors.eepy.sage')]">
+          /* The success panel swap is a state reveal (200ms); going back to
+             the form is an unmount, which is instant. */
+          <Reveal className="panel pixel-caps p-6 sm:p-8 space-y-6 text-center [--cap:theme('colors.eepy.sage')]">
             <div className="flex justify-center mb-2">
               <div className="well p-4 text-eepy-sage">
                 <Sparkles size={32} />
@@ -128,7 +131,7 @@ export default function AuthPage() {
             >
               Proceed to Login
             </button>
-          </div>
+          </Reveal>
         ) : (
           <div className="panel pixel-caps p-5 sm:p-8 [--cap:theme('colors.eepy.pink')]">
             {/* Mode tabs — game-menu style */}

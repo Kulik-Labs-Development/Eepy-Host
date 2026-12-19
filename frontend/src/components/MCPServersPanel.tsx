@@ -15,11 +15,10 @@
 // NOTE: the Open WebUI tool-server setup lives on the Overview page
 // (/dashboard) - these sections are purely integrations in/out.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import {
-  Loader2,
   PlugZap,
   Check,
   ShieldCheck,
@@ -30,6 +29,9 @@ import { Template, authHeaders, exposureNotice, templateIcon } from '@/lib/mcp';
 import MCPConnectionWizard from '@/src/components/MCPConnectionWizard';
 import MyMcpServersSections, { type MyConfig } from '@/src/components/MyMcpServersSections';
 import QuickFilters, { type CategoryCount } from '@/src/components/QuickFilters';
+import Reveal from '@/src/components/Reveal';
+import { Skel } from '@/src/components/Skeleton';
+import { useStaggerIn } from '@/src/lib/useStaggerIn';
 
 
 interface Props {
@@ -41,6 +43,13 @@ export default function MCPServersPanel({ mode }: Props) {
   const [configs, setConfigs] = useState<MyConfig[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+
+  // Grid stagger (ANIMATION standard): the wave replays on first load and on
+  // an explicit Refresh (the button passes replay=true); a data-only change
+  // (search/filter, the wizard's post-connect refresh) never re-staggers -
+  // the standard says data wins.
+  const gridRef = useRef<HTMLDivElement>(null);
+  const [staggerPlay, setStaggerPlay] = useState(0);
 
   const [wizardTemplate, setWizardTemplate] = useState<Template | null>(null);
 
@@ -87,7 +96,10 @@ export default function MCPServersPanel({ mode }: Props) {
     [filteredTemplates, category]
   );
 
-  const refresh = useCallback(async () => {
+  // The library grid is the focal stagger layer: 24ms/item, capped at 240ms.
+  useStaggerIn(gridRef, staggerPlay, visibleTemplates.length);
+
+  const refresh = useCallback(async (replay = false) => {
     setLoading(true);
     setError('');
     try {
@@ -109,6 +121,9 @@ export default function MCPServersPanel({ mode }: Props) {
         const cfgData = await cfgRes.json();
         setConfigs(Array.isArray(cfgData) ? cfgData : cfgData.configs || []);
       }
+      // The explicit Refresh (and the first load) replays the load-in wave;
+      // a post-connect refresh is a data change and appears instantly.
+      if (replay) setStaggerPlay((p) => p + 1);
     } catch (err) {
       console.error('MCP load error:', err instanceof Error ? err.message : String(err));
       setError('Could not reach the MCP backend. Is the API service running?');
@@ -118,7 +133,7 @@ export default function MCPServersPanel({ mode }: Props) {
   }, []);
 
   useEffect(() => {
-    refresh();
+    refresh(true);
   }, [refresh]);
 
 
@@ -144,7 +159,7 @@ export default function MCPServersPanel({ mode }: Props) {
           </p>
         </div>
         <button
-          onClick={refresh}
+          onClick={() => refresh(true)}
           className="btn btn-ghost px-4 py-2 text-sm shrink-0 self-start sm:self-auto"
         >
           <PlugZap size={16} /> Refresh
@@ -152,20 +167,33 @@ export default function MCPServersPanel({ mode }: Props) {
       </header>
 
       {error && (
-        <div className="p-4 bg-eepy-ember/10 border-2 border-eepy-ember/50 text-eepy-ember text-sm font-body flex items-center justify-between">
+        <Reveal className="p-4 bg-eepy-ember/10 border-2 border-eepy-ember/50 text-eepy-ember text-sm font-body flex items-center justify-between">
           <span>{error}</span>
-          <button onClick={refresh} className="text-ink-soft hover:text-ink text-xs underline font-body">
+          <button onClick={() => refresh(true)} className="text-ink-soft hover:text-ink text-xs underline font-body">
             Retry
           </button>
-        </div>
+        </Reveal>
       )}
 
       {/* mode "mine" keeps its own loading state so a Refresh never unmounts the
           section (the per-instance stats open/closed state lives there). */}
       {loading && mode !== 'mine' ? (
-        <div className="flex items-center justify-center py-24 text-ink-faint">
-          <Loader2 className="animate-spin mr-3" size={20} />
-          <span className="font-pixel font-bold">Loading integrations...</span>
+        /* Content-sized skeleton: six cards in the real 3-col grid shape,
+           one row per real card, so resolving shifts nothing. */
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5" aria-hidden="true">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <div key={i} className="panel pixel-caps p-4 relative overflow-hidden [--cap:theme('colors.eepy.blush')] flex flex-col">
+              <div className="flex items-center gap-3 mb-2">
+                <Skel className="w-11 h-11 shrink-0" />
+                <Skel className="h-6 w-[70%]" />
+              </div>
+              <Skel className="h-7 w-28 self-start mb-3" />
+              <div className="mt-auto flex items-center gap-2 pt-1">
+                <Skel className="h-10 flex-1" />
+                <Skel className="h-10 flex-1" />
+              </div>
+            </div>
+          ))}
         </div>
       ) : mode === 'library' ? (
         <>
@@ -217,7 +245,7 @@ export default function MCPServersPanel({ mode }: Props) {
                 No integrations match &ldquo;{search}&rdquo;.
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+              <div ref={gridRef} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
                 {visibleTemplates.map((template) => {
                   const icon = templateIcon(template.id);
                   const infoHref = `/dashboard/servers/library/${template.id}`;
@@ -228,7 +256,8 @@ export default function MCPServersPanel({ mode }: Props) {
                   return (
                     <div
                       key={template.id}
-                      className="panel pixel-caps lift p-4 relative overflow-hidden [--cap:theme('colors.eepy.blush')] hover:border-eepy-blush/60 flex flex-col"
+                      data-stagger
+                      className="stagger panel pixel-caps lift p-4 relative overflow-hidden [--cap:theme('colors.eepy.blush')] hover:border-eepy-blush/60 flex flex-col"
                     >
                       {premium && (
                         <div className="absolute top-0 right-0 w-28 h-28 overflow-hidden pointer-events-none" aria-hidden="true">
@@ -282,6 +311,7 @@ export default function MCPServersPanel({ mode }: Props) {
           configs={configs}
           templates={templates}
           loading={loading}
+          staggerPlay={staggerPlay}
           onChanged={refresh}
         />
       )}

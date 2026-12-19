@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { Plug, PlugZap, Loader2, Wifi, Bot, Cpu } from 'lucide-react';
 import { getApiUrl } from '@/lib/api';
@@ -8,6 +8,7 @@ import OpenWebUIExportPanel from '@/src/components/OpenWebUIExportPanel';
 import AIPlatformConnectorPanel from '@/src/components/AIPlatformConnectorPanel';
 import AnimatedLink from '@/src/components/AnimatedLink';
 import ZzzLogo from '@/src/components/ZzzLogo';
+import { useStaggerIn } from '@/src/lib/useStaggerIn';
 
 interface ToolKey {
   id: number;
@@ -38,6 +39,12 @@ export default function OverviewPage() {
   const [owStatus, setOwStatus] = useState<'loading' | 'ready'>('loading');
   const [panelOpen, setPanelOpen] = useState(false);
   const [mcpPanelOpen, setMcpPanelOpen] = useState(false);
+
+  // The Overview's focal layer: the two connector panels, then the 3-card
+  // grid - one stagger wave on first mount (play stays 1, so a re-render
+  // never replays it). The header is chrome and never participates.
+  const rootRef = useRef<HTMLDivElement>(null);
+  useStaggerIn(rootRef, 1, 3);
 
   const hasActiveKey = activeKeys.some((k) => k.is_active);
   // "Connected" = the user has an active Eepy API key AND at least one active
@@ -132,7 +139,7 @@ export default function OverviewPage() {
   })();
 
   return (
-    <div className="vt-main space-y-10 max-w-6xl mx-auto">
+    <div className="vt-main space-y-10 max-w-6xl mx-auto" ref={rootRef}>
       <header className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4 mb-8">
         <div>
           <h2 className="font-pixel font-bold text-2xl sm:text-3xl text-px-sm">
@@ -149,7 +156,7 @@ export default function OverviewPage() {
       </header>
 
       {/* Open WebUI - the single external tool server connection */}
-      <section className="panel pixel-caps p-4 sm:p-6 md:p-8 [--cap:theme('colors.eepy.lilac')]">
+      <section data-stagger className="stagger panel pixel-caps p-4 sm:p-6 md:p-8 [--cap:theme('colors.eepy.lilac')]">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-4">
             <div className={`well p-3 shrink-0 ${owState === 'connected' ? 'text-eepy-sage' : 'text-eepy-lilac'}`}>
@@ -179,7 +186,7 @@ export default function OverviewPage() {
       </section>
 
       {/* AI Platforms - native MCP endpoint for coding agents */}
-      <section className="panel pixel-caps p-4 sm:p-6 md:p-8 [--cap:theme('colors.eepy.sage')]">
+      <section data-stagger className="stagger panel pixel-caps p-4 sm:p-6 md:p-8 [--cap:theme('colors.eepy.sage')]">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-4">
             <div className={`well p-3 shrink-0 ${owState === 'connected' ? 'text-eepy-sage' : 'text-eepy-blush'}`}>
@@ -209,7 +216,7 @@ export default function OverviewPage() {
       </section>
 
       {/* Dashboard Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+      <div data-stagger className="stagger grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* Main Stat Card */}
         <div className="md:col-span-2 panel pixel-caps p-4 sm:p-6 md:p-8 [--cap:theme('colors.eepy.blush')] overflow-hidden group hover:border-eepy-blush/60">
           <div className="absolute top-4 right-4 opacity-15 group-hover:opacity-25">

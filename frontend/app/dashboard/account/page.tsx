@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { UserCircle, Mail, Lock, Camera, CreditCard, Wallet, LogOut, ShieldAlert, X } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { getApiUrl } from '@/lib/api';
+import { useModalPhase } from '@/src/components/Reveal';
 
 // The literal the user must type to arm the Delete button. The backend
 // re-checks the same string (case-sensitive) on POST /auth/delete-account.
@@ -26,6 +27,11 @@ export default function AccountPage() {
   const [deleteConfirm, setDeleteConfirm] = useState('');
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  // Delete modal view enter/exit (300ms in / 240ms out, ANIMATION standard).
+  // The isDeleting guard inside closeDeleteModal still applies - handleClose
+  // just defers the parent unmount behind the exit animation.
+  const { phase, handleClose } = useModalPhase();
 
   // Load profile data on mount
   useEffect(() => {
@@ -344,15 +350,15 @@ export default function AccountPage() {
       </div>
 
       {showDeleteModal && (
-        <div className="fixed inset-0 bg-night-deep/80 flex items-end sm:items-center justify-center sm:p-4 z-[999] backdrop-blur-sm">
-          <div className="panel pixel-caps border-eepy-ember/70 p-4 sm:p-6 max-w-md w-full relative shadow-pixel-lg max-h-[92vh] overflow-y-auto [--cap:theme('colors.eepy.ember')]">
+        <div className={`fixed inset-0 bg-night-deep/80 flex items-end sm:items-center justify-center sm:p-4 z-[999] backdrop-blur-sm modal-veil-${phase}`}>
+          <div className={`panel pixel-caps border-eepy-ember/70 p-4 sm:p-6 max-w-md w-full relative shadow-pixel-lg max-h-[92vh] overflow-y-auto [--cap:theme('colors.eepy.ember')] vt-modal-${phase}`}>
             <header className="flex items-center justify-between mb-6 pb-4 border-b-2 border-night-line gap-3">
               <h2 className="font-pixel font-bold text-base sm:text-lg flex items-center gap-2 text-ink">
                 <ShieldAlert className="text-eepy-ember" size={18} shrink-0 />
                 Delete account
               </h2>
               <button
-                onClick={closeDeleteModal}
+                onClick={() => handleClose(closeDeleteModal)}
                 disabled={isDeleting}
                 className="btn-icon shrink-0"
                 aria-label="Close"
@@ -406,7 +412,7 @@ export default function AccountPage() {
 
               <div className="flex flex-col sm:flex-row gap-3 pt-2">
                 <button
-                  onClick={closeDeleteModal}
+                  onClick={() => handleClose(closeDeleteModal)}
                   disabled={isDeleting}
                   className="btn btn-ghost flex-1 py-2.5 text-xs"
                 >
