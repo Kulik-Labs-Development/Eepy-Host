@@ -122,14 +122,15 @@ body::after {
     box-shadow: 0 3px 0 0 var(--px-shadow);
     cursor: pointer;
     user-select: none;
-    transition: transform 75ms steps(2), box-shadow 75ms steps(2), background-color 120ms, border-color 120ms, color 120ms;
+    /* ANIMATION standard: transform-only, 120ms cozy. Border/color/
+       background and the hard shadow snap (state, not animation). */
+    transition: transform var(--dur-hover) var(--ease-cozy);
   }
   .btn:hover:not(:disabled) {
     filter: brightness(1.06);
   }
   .btn:active:not(:disabled) {
-    transform: translateY(3px);
-    box-shadow: 0 0 0 0 var(--px-shadow);
+    transform: scale(0.98);
   }
   .btn:disabled {
     opacity: 0.5;
@@ -182,15 +183,15 @@ body::after {
     color: theme('colors.ink.faint');
     cursor: pointer;
     box-shadow: 0 2px 0 0 var(--px-shadow);
-    transition: transform 75ms steps(2), box-shadow 75ms steps(2), color 120ms, border-color 120ms;
+    /* ANIMATION standard: transform-only, 120ms cozy (see .btn). */
+    transition: transform var(--dur-hover) var(--ease-cozy);
   }
   .btn-icon:hover {
     color: theme('colors.ink.DEFAULT');
     border-color: theme('colors.eepy.blush');
   }
   .btn-icon:active {
-    transform: translateY(2px);
-    box-shadow: 0 0 0 0 var(--px-shadow);
+    transform: scale(0.98);
   }
   .btn-icon:disabled {
     opacity: 0.5;
@@ -208,7 +209,7 @@ body::after {
     font-size: 0.875rem;
     padding: 0.65rem 0.8rem;
     outline: none;
-    transition: border-color 120ms, box-shadow 120ms;
+    /* Focus ring snaps — state, not animation (ANIMATION standard). */
   }
   .input-pixel::placeholder {
     color: theme('colors.ink.dim');

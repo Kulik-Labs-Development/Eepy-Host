@@ -302,7 +302,7 @@ export default function AccountPage() {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div className="card p-4 space-y-3 group hover:border-eepy-sage/70 transition-colors">
+              <div className="card p-4 space-y-3 group hover:border-eepy-sage/70">
                 <div className="flex items-center gap-2 text-ink-faint font-console text-[15px]">
                   <CreditCard size={14} /> Payment Method
                 </div>
@@ -311,7 +311,7 @@ export default function AccountPage() {
                   Add Payment Method
                 </button>
               </div>
-              <div className="card p-4 space-y-3 group hover:border-eepy-sage/70 transition-colors">
+              <div className="card p-4 space-y-3 group hover:border-eepy-sage/70">
                 <div className="flex items-center gap-2 text-ink-faint font-console text-[15px]">
                   <Wallet size={14} /> Billing History
                 </div>

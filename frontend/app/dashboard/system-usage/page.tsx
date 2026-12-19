@@ -235,7 +235,7 @@ export default function SystemUsagePage() {
   const renderRow = (row: UsageRow, kind: 'platform' | 'sidecars', showOwner: boolean) => {
     const r = rateFor(row);
     return (
-      <tr key={rowKey(row)} className="hover:bg-eepy-blush/5 transition-colors">
+      <tr key={rowKey(row)} className="hover:bg-eepy-blush/5">
         <td className="px-4 py-3 font-pixel text-[13px] tracking-wide text-ink break-all">{row.name}</td>
         {kind === 'sidecars' && (
           <>

@@ -334,7 +334,7 @@ export default function AIPlatformConnectorPanel({ onClose }: Props) {
                           {k.can_reveal && (
                             <button
                               onClick={() => { setMenuFor(null); setRevealFor(k); }}
-                              className="w-full text-left text-[11px] font-body font-semibold text-ink-soft hover:bg-night-raise hover:text-ink px-2.5 py-1.5 flex items-center gap-1.5 transition-colors"
+                              className="w-full text-left text-[11px] font-body font-semibold text-ink-soft hover:bg-night-raise hover:text-ink px-2.5 py-1.5 flex items-center gap-1.5"
                             >
                               <Eye size={13} /> View key
                             </button>
@@ -342,14 +342,14 @@ export default function AIPlatformConnectorPanel({ onClose }: Props) {
                           {k.is_active ? (
                             <button
                               onClick={() => { setMenuFor(null); revoke(k.id); }}
-                              className="w-full text-left text-[11px] font-body font-semibold text-eepy-ember hover:bg-eepy-ember/10 px-2.5 py-1.5 flex items-center gap-1.5 transition-colors"
+                              className="w-full text-left text-[11px] font-body font-semibold text-eepy-ember hover:bg-eepy-ember/10 px-2.5 py-1.5 flex items-center gap-1.5"
                             >
                               <Trash2 size={13} /> Revoke
                             </button>
                           ) : (
                             <button
                               onClick={() => { setMenuFor(null); removeKey(k.id); }}
-                              className="w-full text-left text-[11px] font-body font-semibold text-eepy-ember hover:bg-eepy-ember/10 px-2.5 py-1.5 flex items-center gap-1.5 transition-colors"
+                              className="w-full text-left text-[11px] font-body font-semibold text-eepy-ember hover:bg-eepy-ember/10 px-2.5 py-1.5 flex items-center gap-1.5"
                             >
                               <Trash2 size={13} /> Remove entry
                             </button>

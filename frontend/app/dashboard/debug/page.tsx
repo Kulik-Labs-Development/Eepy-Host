@@ -129,7 +129,7 @@ export default function DebugLogPage() {
           ) : (
             <>
               {logs.map((log, i) => (
-                <div key={i} className="flex flex-col sm:flex-row sm:gap-3 gap-0.5 text-[16px] leading-relaxed hover:bg-eepy-blush/5 transition-colors px-2 py-0.5 group">
+                <div key={i} className="flex flex-col sm:flex-row sm:gap-3 gap-0.5 text-[16px] leading-relaxed hover:bg-eepy-blush/5 px-2 py-0.5 group">
                   <span className="text-ink-dim sm:shrink-0 whitespace-nowrap">
                     [{log.timestamp}] <span className={`${getLevelColor(log.level)} font-bold`}>{log.level}</span>
                   </span>

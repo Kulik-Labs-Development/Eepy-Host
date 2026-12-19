@@ -136,7 +136,7 @@ export default function AuthPage() {
               <button
                 type="button"
                 onClick={() => switchMode(true)}
-                className={`flex-1 py-2 font-pixel font-bold text-sm transition-colors ${
+                className={`flex-1 py-2 font-pixel font-bold text-sm ${
                   isLoginMode ? 'bg-eepy-blush text-night-deep shadow-pixel-sm' : 'text-ink-faint hover:text-ink'
                 }`}
               >
@@ -145,7 +145,7 @@ export default function AuthPage() {
               <button
                 type="button"
                 onClick={() => switchMode(false)}
-                className={`flex-1 py-2 font-pixel font-bold text-sm transition-colors ${
+                className={`flex-1 py-2 font-pixel font-bold text-sm ${
                   !isLoginMode ? 'bg-eepy-amber text-night-deep shadow-pixel-sm' : 'text-ink-faint hover:text-ink'
                 }`}
               >
@@ -209,7 +209,7 @@ export default function AuthPage() {
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-dim hover:text-eepy-blush transition-colors"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-dim hover:text-eepy-blush"
                     aria-label={showPassword ? 'Hide password' : 'Show password'}
                   >
                     {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}

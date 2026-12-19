@@ -170,7 +170,7 @@ export default function MCPConnectionWizard({ templateId, templateName, schema, 
               <button
                 type="button"
                 onClick={() => toggleVisibility(key)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-dim hover:text-eepy-blush transition-colors"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-dim hover:text-eepy-blush"
                 aria-label={showPasswords[key] ? 'Hide value' : 'Show value'}
               >
                 {showPasswords[key] ? <EyeOff size={15} /> : <Eye size={15} />}

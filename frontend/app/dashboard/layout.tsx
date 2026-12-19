@@ -114,7 +114,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     return (
       <AnimatedLink key={item.label} href={item.path}>
         <div
-          className={`w-full flex items-center gap-3 px-3 py-2.5 font-pixel font-bold text-sm border-2 transition-colors ${
+          className={`w-full flex items-center gap-3 px-3 py-2.5 font-pixel font-bold text-sm border-2 ${
             isActive
               ? 'bg-eepy-blush border-eepy-pink text-night-deep shadow-pixel-sm'
               : 'border-transparent text-ink-soft hover:text-ink hover:bg-night-raise hover:border-night-border'

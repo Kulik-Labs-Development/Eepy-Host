@@ -211,8 +211,8 @@ export default function OverviewPage() {
       {/* Dashboard Grid */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* Main Stat Card */}
-        <div className="md:col-span-2 panel pixel-caps p-4 sm:p-6 md:p-8 [--cap:theme('colors.eepy.blush')] overflow-hidden group hover:border-eepy-blush/60 transition-colors">
-          <div className="absolute top-4 right-4 opacity-15 group-hover:opacity-25 transition-opacity">
+        <div className="md:col-span-2 panel pixel-caps p-4 sm:p-6 md:p-8 [--cap:theme('colors.eepy.blush')] overflow-hidden group hover:border-eepy-blush/60">
+          <div className="absolute top-4 right-4 opacity-15 group-hover:opacity-25">
             <ZzzLogo size={88} />
           </div>
           <h3 className="font-pixel font-bold text-xl mb-4 text-eepy-blush">Host Status</h3>
@@ -250,7 +250,7 @@ export default function OverviewPage() {
               <AnimatedLink
                 key={action.label}
                 href={action.href}
-                className="card w-full py-3 px-4 font-body text-sm text-ink-soft hover:border-eepy-blush/70 hover:text-ink transition-colors flex justify-between items-center group"
+                className="card w-full py-3 px-4 font-body text-sm text-ink-soft hover:border-eepy-blush/70 hover:text-ink flex justify-between items-center group"
               >
                 {action.label}
                 <span className={`led ${action.led}`} />

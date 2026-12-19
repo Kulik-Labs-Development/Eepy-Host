@@ -190,7 +190,7 @@ export default function AdminPanelPage() {
         value={user.role}
         onChange={(e) => updateRole(user.id, e.target.value)}
         disabled={updatingUserId === user.id}
-        className={`appearance-none pl-3 pr-7 py-1.5 text-[11px] uppercase font-pixel font-bold cursor-pointer transition-colors outline-none border-2 bg-night-deep ${
+        className={`appearance-none pl-3 pr-7 py-1.5 text-[11px] uppercase font-pixel font-bold cursor-pointer outline-none border-2 bg-night-deep ${
           user.role === 'superuser'
             ? 'text-eepy-lilac border-eepy-lilac/60 bg-eepy-lilac/10'
             : 'text-ink-faint border-night-border'
@@ -207,7 +207,7 @@ export default function AdminPanelPage() {
     <button
       onClick={() => deleteUser(user.id, user.username)}
       disabled={deletingUserId === user.id}
-      className={`p-2 text-ink-dim hover:text-eepy-ember transition-colors disabled:opacity-50 ${className}`}
+      className={`p-2 text-ink-dim hover:text-eepy-ember disabled:opacity-50 ${className}`}
       title="Delete User"
     >
       {deletingUserId === user.id ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16} />}
@@ -272,7 +272,7 @@ export default function AdminPanelPage() {
           { label: 'Global Request Volume', value: totalPlatformRequests.toLocaleString(), icon: <Activity size={22} />, tint: 'text-eepy-sage', cap: "[--cap:theme('colors.eepy.sage')]" },
           { label: 'System Health', value: 'Optimal', icon: <ShieldAlert size={22} />, tint: 'text-eepy-amber', cap: "[--cap:theme('colors.eepy.amber')]" },
         ].map((stat, i) => (
-          <div key={i} className={`panel pixel-caps p-4 sm:p-6 ${stat.cap} hover:border-eepy-blush/50 transition-colors min-w-0`}>
+          <div key={i} className={`panel pixel-caps p-4 sm:p-6 ${stat.cap} hover:border-eepy-blush/50 min-w-0`}>
             <div className={`${stat.tint} mb-3`}>{stat.icon}</div>
             <p className="font-pixel text-[11px] uppercase tracking-widest text-ink-dim mb-1">{stat.label}</p>
             <h3 className="font-pixel font-bold text-xl sm:text-2xl text-ink break-all">{stat.value}</h3>
@@ -338,7 +338,7 @@ export default function AdminPanelPage() {
                     ) : filteredUsers.map((user) => (
                       <tr
                         key={user.id}
-                        className={`hover:bg-eepy-blush/5 transition-colors group ${
+                        className={`hover:bg-eepy-blush/5 group ${
                           selectedUserId === user.id ? 'bg-eepy-blush/5' : ''
                         }`}
                       >

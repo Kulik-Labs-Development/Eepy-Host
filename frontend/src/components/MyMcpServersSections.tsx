@@ -494,7 +494,7 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
     const discovery = cfg.discovery_state ? DISCOVERY_STYLE[cfg.discovery_state] : undefined;
 
     return (
-      <div key={cfg.id} className="card p-4 sm:p-5">
+      <div key={cfg.id} className="card lift p-4 sm:p-5">
         <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3 mb-3">
           <div className="flex items-start gap-3 min-w-0">
             <span className="well w-11 h-11 shrink-0 flex items-center justify-center">
@@ -635,7 +635,7 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
                   type="button"
                   onClick={() => setChartOpen((prev) => ({ ...prev, [cfg.id]: !prev[cfg.id] }))}
                   title="Show calls by day"
-                  className="well pixel-caps p-3 min-w-40 [--cap:theme('colors.eepy.blush')] cursor-pointer text-left"
+                  className="well pixel-caps pressable p-3 min-w-40 [--cap:theme('colors.eepy.blush')] cursor-pointer text-left"
                 >
                   <span className="label-pixel">{chartOpen[cfg.id] ? "▾ " : "▸ "}Eepy API Calls</span>
                   <span className="block font-pixel font-bold text-2xl text-eepy-cream leading-tight">
@@ -646,7 +646,7 @@ export default function MyMcpServersSections({ configs, templates, loading, onCh
                   type="button"
                   onClick={() => setChartOpen((prev) => ({ ...prev, [cfg.id]: !prev[cfg.id] }))}
                   title="Show responses by day"
-                  className="well pixel-caps p-3 min-w-40 [--cap:theme('colors.eepy.blush')] cursor-pointer text-left"
+                  className="well pixel-caps pressable p-3 min-w-40 [--cap:theme('colors.eepy.blush')] cursor-pointer text-left"
                 >
                   <span className="label-pixel">{chartOpen[cfg.id] ? "▾ " : "▸ "}MCP Responses</span>
                   <span className="block font-pixel font-bold text-2xl text-eepy-cream leading-tight">
