@@ -499,3 +499,46 @@ body::after {
   opacity: 0;
   transition: opacity var(--dur-view-out) var(--ease-cozy);
 }
+
+
+/* ---------------------------------------------------------------------------
+ * Reduced motion (ANIMATION standard, restraint rule 3): no animation at
+ * all. Every state swap is instant and the idle loops (starfield twinkle,
+ * float-z glyphs, blink cursor, LED pulse, skeleton pulse, busy spinners)
+ * freeze. The `*` rule does not reliably reach the view-transition
+ * pseudo-elements, so they are killed explicitly too — belt and braces with
+ * the JS gates (withViewTransition / useStaggerIn / Reveal / useModalPhase
+ * all check prefers-reduced-motion at call time and skip the motion).
+ * ------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  ::view-transition-old(root),
+  ::view-transition-new(root),
+  ::view-transition-group(root),
+  ::view-transition-old(eepy-main),
+  ::view-transition-new(eepy-main),
+  ::view-transition-group(eepy-main) {
+    animation: none !important;
+  }
+  /* Force the final state for every motion-gated class: nothing may sit
+     hidden (opacity 0 / slid) if the JS wave has not armed yet. */
+  .stagger,
+  .stagger.stagger-in,
+  .stagger.stagger-done,
+  .reveal,
+  .reveal.reveal-in,
+  .vt-modal-pre,
+  .vt-modal-in,
+  .vt-modal-out,
+  .modal-veil-pre,
+  .modal-veil-in,
+  .modal-veil-out {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}

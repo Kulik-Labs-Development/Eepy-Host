@@ -1738,14 +1738,18 @@ proxies each `tools/call` to `POST /api/mcp/proxy/{template}/{tool}`):
    - Pixel touches: `.pixel-caps` corner rivets (color via
      `[--cap:theme('colors.eepy.…')]`), `.tex-dither` / `.tex-bands` textures,
      `.text-px` hard text shadow, hard `shadow-pixel*` (no blurred glows).
-     Hovers and presses are now smooth (the old `steps(2)` press/lift is gone):
-     the `--ease-cozy` token block at the top of `app/globals.css` (`:root`)
-     drives 120ms hover/press — 1px `.lift` rise, `scale(0.98)` `.pressable`
-     — and pins the durations/easings for the state-change motion the
-     remaining phases build on (200ms reveals, 240/300ms view exit/enter).
-     `steps()` survives in the idle decorations only (starfield twinkle,
-     landing float-z glyphs, blink cursor, LED pulse); those are frozen under
-     `prefers-reduced-motion`.
+     UI motion follows the pinned animation standard in `ANIMATION.md`
+     (repo root) — the motion contract: `transform`/`opacity` only, one
+     `--ease-cozy` curve, 120ms hover/press (1px `.lift` rise,
+     `scale(0.98)` `.pressable`), 200ms state reveals, 240/300ms route view
+     transitions on the `.vt-main` named content roots, 1.2s content-sized
+     skeleton pulse, 24ms capped grid stagger, and a
+     `prefers-reduced-motion` kill block that freezes everything (idle loops
+     included). All motion tokens + classes live in `app/globals.css`
+     (helpers: `AnimatedLink` / `useViewTransition` / `useStaggerIn` /
+     `Reveal` in `frontend/src`); `steps()` survives in the idle decorations
+     only (starfield twinkle, landing float-z glyphs, blink cursor, LED
+     pulse).
 
 ## Operational Notes
 
