@@ -293,3 +293,42 @@ class MCPClientRegistration(Base):
     client_id_enc = Column(Text, nullable=False)  # Fernet token of the client_id
     client_secret_enc = Column(Text, nullable=True)  # stays NULL for public (PKCE) clients
     registered_at = Column(DateTime, default=_utcnow)
+
+
+class MCPInboundClient(Base):
+    """An INBOUND MCP OAuth client registered via RFC 7591 DCR against our
+    own authorization server (api/mcp_oauth_inbound.py): the Gemini /
+    Claude-Desktop / Cursor class of MCP client self-registers as a public
+    PKCE client when it connects to POST /api/mcp/mcp. No secrets are
+    issued or stored (token_endpoint_auth_method "none" only); the
+    redirect_uris list is the registration-time allowlist the code exchange
+    must match."""
+
+    __tablename__ = 'mcp_inbound_clients'
+
+    id = Column(Integer, primary_key=True, index=True)
+    client_id = Column(String, unique=True, index=True, nullable=False)
+    client_name = Column(String, nullable=False, default='')
+    redirect_uris = Column(JSON, nullable=False)  # list[str]
+    grant_types = Column(JSON, nullable=False, default=list)
+    response_types = Column(JSON, nullable=False, default=list)
+    token_endpoint_auth_method = Column(String, nullable=False, default='none')
+    created_at = Column(DateTime, default=_utcnow)
+    last_used_at = Column(DateTime, nullable=True)
+
+
+class MCPOAuthRefreshToken(Base):
+    """One rotating refresh token for an inbound MCP OAuth grant (user,
+    client). Stored HASHED at rest (SHA-256, the eekey pattern); rotation is
+    strict - a use revokes the row and inserts its successor, so a replayed
+    token is dead. Deleted with the owning account (purge_user_data)."""
+
+    __tablename__ = 'mcp_oauth_refresh_tokens'
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    client_id = Column(String, nullable=False, index=True)
+    token_hash = Column(String, nullable=False, unique=True)
+    created_at = Column(DateTime, default=_utcnow)
+    expires_at = Column(DateTime, nullable=False)
+    revoked = Column(Boolean, default=False, nullable=False)

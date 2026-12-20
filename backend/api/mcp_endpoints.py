@@ -504,9 +504,15 @@ def _resolve_scoped_user(request: Request, db: Session) -> User:
 
     # Session JWT path (also the rejection path for keys used on non-allowed routes
     # is handled above; a real JWT must decode cleanly).
-    payload = decode_access_token(token)
+    # allow_mcp_oauth=True admits the inbound MCP OAuth access tokens (kind
+    # "mcp-oauth", api/mcp_oauth_inbound.py) - but ONLY on these routes, the
+    # same surface a Tool API Key unlocks. Every session route keeps the
+    # default decode, which rejects those tokens outright.
+    payload = decode_access_token(token, allow_mcp_oauth=True)
     if not payload:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
+    if payload.get("kind") == "mcp-oauth" and not key_allowed:
+        raise HTTPException(status_code=401, detail="MCP OAuth tokens are only valid on the MCP proxy, stream and connection-test routes.")
     username = payload.get("sub")
     user = db.query(User).filter(User.username == username).first()
     if not user:
@@ -2902,6 +2908,10 @@ def unified_openapi_spec(request: Request, db: Session = Depends(get_db)):
 
 
 @router.api_route(
+    # Two-segment catch-all - bound LAST in the module on purpose: the
+    # static routes under /api/mcp/ that must not be shadowed (management
+    # routes, the inbound OAuth AS, RFC 9728 well-known) are all registered
+    # on routers included before this one (see main.py).
     "/{template_id}/{tool_name}",
     methods=["GET", "POST", "PUT"],
     include_in_schema=False,

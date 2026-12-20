@@ -593,6 +593,46 @@ docker container in production), short-lived and idle-reaped.
  live Steam call - a bad key or hidden Game details fails the dashboard
  test loudly). Subprocess dev path NOT wired (image-only; the upstream is a
  Rust workspace - the GA/remarkable posture).
+ - Inbound MCP OAuth (Eepy Host as the AUTHORIZATION SERVER): the native
+   MCP endpoint is a spec-compliant MCP OAuth protected resource, so an
+   OAuth-capable MCP client (Gemini, Claude Desktop, Cursor, opencode)
+   connects from the bare URL alone. `api/mcp_oauth_inbound.py` serves the
+   RFC 9728 protected-resource metadata (at
+   `/api/mcp/.well-known/oauth-protected-resource` + the path-suffix form
+   `/.well-known/oauth-protected-resource/api/mcp/mcp`), the RFC 8414 AS
+   metadata (`/.well-known/oauth-authorization-server`), RFC 7591 dynamic
+   client registration (`POST /api/mcp/oauth/register` - public PKCE
+   clients ONLY, `token_endpoint_auth_method "none"`, `redirect_uris`
+   https or http-loopback; this is the piece that makes the flow
+   URL-only), and the browser legs (`GET /api/mcp/oauth/authorize` ->
+   backend-SERVED login page `POST /api/mcp/oauth/login` -> consent page
+   -> `POST /api/mcp/oauth/consent` -> 302 with a one-time code). The
+   login page is backend-served because eepy sessions are
+   localStorage-based on the FRONTEND origin and the OAuth redirect lands
+   on the API origin, so the dashboard session cannot be reused: login
+   sets an HttpOnly `eepy_mcp_oauth` cookie (JWT kind
+   `mcp-oauth-session`, 10 min); the signed form context (kind
+   `mcp-oauth-ctx`) carries the authorize params through the forms and IS
+   the CSRF token. `POST /api/mcp/oauth/token` exchanges the code (PKCE
+   S256 verified) for a 60-min access JWT (kind `mcp-oauth`) + a 30-day
+   refresh token (`mcprt_...`, SHA-256-HASHED at rest in
+   `mcp_oauth_refresh_tokens`, STRICT rotation: a use revokes the row, a
+   replay is dead); registered clients live in `mcp_inbound_clients`
+   (not user-owned - a client id can be shared, so account deletion
+   leaves them). The access token resolves to its owning user on the SAME
+   routes a Tool API Key unlocks (`_resolve_scoped_user` with
+   `allow_mcp_oauth=True`, kind check in `api/mcp_endpoints.py`) and is
+   rejected everywhere else (the default `decode_access_token` in
+   `backend/auth.py` refuses kind="mcp-oauth"). Scope v1 = a single `mcp`
+   scope; per-template scopes are a later extension. Base URL =
+   `MCP_OAUTH_BASE_URL` env or `https://api.eepy.host` (call-time read via
+   `mcp_oauth.oauth_base_url()`, shared with the outbound layer).
+   ROUTE-ORDERING GOTCHA: the inbound router + the three well-known GETs
+   are included BEFORE `mcp_router` in `main.py` on purpose - the
+   mcp_router's two-segment `mcp_proxy_alias` catch-all (bound last in
+   that module) would shadow them with a 401. The outbound hosted-OAuth
+   layer (`api/mcp_oauth.py`, Eepy as the CLIENT of another provider) is
+   untouched.
  - The unified proxy (`/api/mcp/proxy/{template_id}/{tool_name}`) routes by
   template `runtime`: `mcp-server` → generic bridge (`api/mcp_bridge.py`),
   `native` → hardcoded `TEMPLATE_REGISTRY` (HappyFox reference path, kept for
@@ -729,6 +769,12 @@ docker container in production), short-lived and idle-reaped.
   (`AIPlatformConnectorPanel`) creates keys and offers copy-paste configs
   per client. Eepy-side tools surface upstream errors as `isError` MCP
   results (never transport errors) so the agent can read and react to them.
+  An unauthenticated (or rejected) 401 additionally carries
+  `WWW-Authenticate: Bearer resource_metadata="..."` - the RFC 9728
+  discovery hook that lets an OAuth-capable MCP client start the inbound
+  OAuth flow from the bare URL (see the "Inbound MCP OAuth" Current State
+  bullet); the access tokens that flow from it are admitted on this
+  endpoint's surface only.
 
 ## Key Architecture Decisions
 
@@ -801,6 +847,12 @@ docker container in production), short-lived and idle-reaped.
  │   │   │                     #   streamable-HTTP at /api/mcp/mcp (stateless),
  │   │   │                     #   ASGI auth middleware, per-user tools/list,
  │   │   │                     #   tools/call → bridge/registry routing
+│   │   ├── mcp_oauth_inbound.py  # inbound MCP OAuth AS (Eepy Host as the
+│   │   │                         #   authorization server for MCP clients):
+│   │   │                         #   RFC 9728/8414 metadata, RFC 7591 DCR,
+│   │   │                         #   authorize/login/consent pages, token
+│   │   │                         #   endpoint (PKCE S256 + strict refresh
+│   │   │                         #   rotation) - the URL-only connect
  │   │   ├── mcp_bridge.py     # modular sidecar bridge: spawn/reuse per-user
  │   │                         #   MCP sidecars (subprocess or docker), speak
  │   │                         #   MCP (tools/list, tools/call), idle reaper
@@ -809,7 +861,8 @@ docker container in production), short-lived and idle-reaped.
 │   │   └── mcp_models.py     # MCPTemplate, UserMCPConfig, MCPUserToolKey,
 │   │                         #   MCPSidecar (durable sidecar tracking),
 │   │                         #   MCPTemplateRequest, MCPUsageEvent (metering),
-│   │                         #   MCPClientRegistration
+│   │                         #   MCPClientRegistration, MCPInboundClient +
+│   │                         #   MCPOAuthRefreshToken (inbound MCP OAuth)
 │   ├── utils/
 │   │   ├── crypto.py         # Fernet encrypt/decrypt (+ SECRET_KEY fallback)
 │   │   └── logging_setup.py  # shared logger config (used across backend)
@@ -927,6 +980,13 @@ All under `/api/mcp` (router prefix in `api/mcp_endpoints.py`):
 | `GET /api/mcp/config/{template_id}/usage?instance=` | Per-instance usage stats read off the metering rows: `{template_id, instance_key, calls, responses, series}` — `calls` / `responses` are windowed to the fixed 30-day range (`USAGE_WINDOW_DAYS`; `responses` = ok only), `series` is calls per day for the last 30 days (zero-filled, oldest → newest). See "Metering" | USER |
 | `GET/POST/PUT /api/mcp/proxy/{template_id}/{tool_name}` | The core proxy: decrypt in memory → call upstream → stream back. ALSO bound at `/api/mcp/{template_id}/{tool_name}` (no `proxy` segment) via `mcp_proxy_alias` so pre-fix Open WebUI spec imports (which call the base-URL + path shape) keep working | USER / Tool Key |
 | `POST /api/mcp/mcp` | The native MCP endpoint (AI Platform connector): streamable-HTTP JSON-RPC (`initialize`, `tools/list`, `tools/call`) served by `api/mcp_stream.py` — per-user tool list, proxy-equivalent calls, `eepy__status` built-in. NOT a FastAPI route (ASGI middleware + SDK session manager); see "Native MCP endpoint" below | USER / Tool Key |
+| `GET /api/mcp/.well-known/oauth-protected-resource` + `GET /.well-known/oauth-protected-resource/api/mcp/mcp` | RFC 9728 protected-resource metadata for the native MCP endpoint - the same document under both well-known forms; the document the endpoint's 401 `WWW-Authenticate` names (served by `api/mcp_oauth_inbound.py`) | public |
+| `GET /.well-known/oauth-authorization-server` | RFC 8414 authorization-server metadata: authorize / token / register endpoints, public PKCE S256 clients only, single `mcp` scope | public |
+| `POST /api/mcp/oauth/register` | RFC 7591 dynamic client registration - public PKCE clients ONLY (`token_endpoint_auth_method "none"`, anything else 400s), `redirect_uris` must be https or http-loopback, mints `mcpoc_...` ids into `mcp_inbound_clients`. The piece that makes the whole flow URL-only (nobody enters a client id or secret) | public |
+| `GET /api/mcp/oauth/authorize` | The browser leg: validates `response_type=code` + PKCE S256 + the registered client + registered `redirect_uri` + scope, then renders the backend-served login page (no session cookie) or the consent page (with one). The signed form context (JWT kind `mcp-oauth-ctx`, 10 min) carries the authorize params through the forms and IS the CSRF token | public (pages) |
+| `POST /api/mcp/oauth/login` | The API-origin login step - eepy sessions are localStorage-based on the frontend origin, so the dashboard session cannot be reused here. Identifier (username OR email, case-insensitive) + password with timing-equalized rejection (dummy-hash check for unknown users); sets the HttpOnly `eepy_mcp_oauth` cookie (kind `mcp-oauth-session`, 10 min) and 302s back to the authorize URL rebuilt from the signed ctx. Rate-limited 10/min | public (form) |
+| `POST /api/mcp/oauth/consent` | `decision=approve` -> one-time authorization code (JWT kind `mcp-oauth-code`, 5 min, carries sub / client / redirect_uri / code_challenge / scope) + 302 to the registered `redirect_uri` with `code` + `state`; `decision=deny` -> `error=access_denied`; the session cookie is deleted either way | session cookie |
+| `POST /api/mcp/oauth/token` | `authorization_code` (PKCE S256 verify + code/client/redirect_uri match) or `refresh_token` (STRICT rotation: a use revokes the row, a replay 400s, an expired row is revoked + 400s) -> 60-min access JWT (kind `mcp-oauth`, admitted on the `key_allowed` routes ONLY) + 30-day `mcprt_...` refresh token (SHA-256-hashed at rest in `mcp_oauth_refresh_tokens`). Rate-limited 30/min | public (code / refresh) |
 | `GET /api/mcp/asset/{token}` | Signed asset download proxy (`api/signed_files.py`): verifies an HMAC-SHA256 token (900s TTL) and streams the owner's asset upstream — the generic `{url,size,filename}` download primitive (Immich first consumer); 410 on tampered/expired token | public (token in path) |
 | `GET /superuser/mcp/templates` | Discovery state for every approved template (`tool_count`, `tools_discovered_at`) — backs the official fallback capture + the refresh_rows operator lever (the Library's manual Tool Discovery panel was removed in favor of auto-discovery at connect); `tool_count=0` means the OpenAPI spec serves untyped name-only tools for it | SUPERUSER |
 | `POST /superuser/mcp/templates/{template_id}/discover` | Run `tools/list` against the template's sidecar (the superuser's OWN PRIMARY connection) and store the tool schemas on the TEMPLATE row — the official capture, which is the FALLBACK for connections with no per-connection capture. `?refresh_rows=true` also clears every row's per-connection capture for the template afterwards (they fall back to it; `rows_refreshed` reports the count). See the runbook's step 2 for the propagation model | SUPERUSER |
@@ -961,6 +1021,16 @@ source of truth.
   link-local incl. the cloud metadata 169.254.169.254 / ULA / multicast /
   reserved). Regression: `tests/test_security_audit.py`. The mcp-server
   runtime is NOT affected: the backend only dials its own sidecars.
+- **Inbound MCP OAuth access tokens are route-scoped by construction:**
+  they are HS256 JWTs marked `kind="mcp-oauth"`, and the DEFAULT
+  `decode_access_token` (`backend/auth.py`) refuses any token with that
+  kind. The single opt-in is `allow_mcp_oauth=True` in
+  `_resolve_scoped_user` (`api/mcp_endpoints.py`), and even there only the
+  `key_allowed` routes (proxy / stream / connection-test) honor them - a
+  leaked MCP access token can never reach `/user/*`, `/auth/*`, superuser,
+  billing, or the MCP management endpoints. Refresh tokens exist at rest
+  only as SHA-256 hashes (`mcp_oauth_refresh_tokens`) and rotate strictly
+  (a use revokes the row; a replay 400s; an expired row is revoked).
 - **Rate limits are proxy-aware** (`rate_limit_key` in `main.py`): the
   in-memory slowapi limits (signup 5/hour, login 10/minute) key on the client
   IP — when the direct peer is listed in `TRUSTED_PROXY_IPS` (comma-separated
@@ -1009,7 +1079,9 @@ source of truth.
   and `DELETE /superuser/users/{user_id}` — kill the user's live sidecars per
   config template (they hold the DECRYPTED credentials in their process env),
   then delete `MCPTemplateRequest` / `MCPSidecar` / `MCPUserToolKey` /
-  `UserMCPConfig` rows and finally the User row. **Add any new user-owned
+  `UserMCPConfig` / `MCPOAuthRefreshToken` rows and finally the User row
+  (`MCPInboundClient` rows are NOT user-owned - a client id can be shared
+  by many users - and intentionally stay put). **Add any new user-owned
   table to that helper**, or one of the two delete paths will orphan it.
   Avatar: `POST /user/avatar` stores a base64 data-URI in the
   `users.profile_picture` COLUMN, so there is no file to unlink — it dies with

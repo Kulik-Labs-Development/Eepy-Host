@@ -3653,7 +3653,7 @@ except Exception as e:
 
 # MCP endpoints (Phase 5: HappyFox template #1). Absolute import (never relative):
 # Uvicorn runs this module top-level.
-from api import mcp_bridge, mcp_stream  # noqa: E402  (mcp_stream: native MCP endpoint /api/mcp/mcp)
+from api import mcp_bridge, mcp_oauth_inbound, mcp_stream  # noqa: E402  (mcp_stream: native MCP endpoint /api/mcp/mcp)
 from api.mcp_endpoints import router as mcp_router  # noqa: E402
 
 app = FastAPI(title="Eepy Host API")
@@ -3720,7 +3720,36 @@ limiter = Limiter(key_func=rate_limit_key)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
-# Mount the MCP integration router (Phase 5: HappyFox template #1).
+# The inbound MCP OAuth AS surface (api/mcp_oauth_inbound.py) must be bound
+# BEFORE mcp_router: that router ends with the /api/mcp/{template_id}/
+# {tool_name} two-segment catch-all (mcp_proxy_alias), which would shadow
+# the static /api/mcp/oauth/* and /api/mcp/.well-known/* routes with a 401.
+app.include_router(mcp_oauth_inbound.router)
+
+
+@app.get("/api/mcp/.well-known/oauth-protected-resource")
+def mcp_oauth_prm():
+    """RFC 9728 protected-resource metadata for the MCP endpoint (the
+    document the endpoint's 401 WWW-Authenticate names)."""
+    return mcp_oauth_inbound.protected_resource_metadata()
+
+
+@app.get("/.well-known/oauth-protected-resource/api/mcp/mcp")
+def mcp_oauth_prm_path_form():
+    """RFC 9728 path-suffix well-known form (same document)."""
+    return mcp_oauth_inbound.protected_resource_metadata()
+
+
+@app.get("/.well-known/oauth-authorization-server")
+def mcp_oauth_as_metadata():
+    """RFC 8414 authorization-server metadata for the inbound MCP OAuth
+    flow (Gemini / Claude Desktop / Cursor connecting to /api/mcp/mcp)."""
+    return mcp_oauth_inbound.authorization_server_metadata()
+
+
+# Mount the MCP integration router (Phase 5: HappyFox template #1) LAST
+# among the /api/mcp/ routers: its two-segment catch-all alias (bound last
+# inside the module) must not shadow the static routes above.
 app.include_router(mcp_router)
 
 # Native MCP endpoint (AI Platform connector): an ASGI middleware intercepts
@@ -3845,6 +3874,7 @@ def purge_user_data(db: Session, user: User) -> None:
     the caller that knows the actor writes the log line.
     """
     from models.mcp_models import (
+        MCPOAuthRefreshToken,
         MCPSidecar,
         MCPTemplateRequest,
         MCPUsageEvent,
@@ -3856,6 +3886,7 @@ def purge_user_data(db: Session, user: User) -> None:
         mcp_bridge.kill_instances_for_user(user.id, cfg.template_name)
     db.query(MCPTemplateRequest).filter(MCPTemplateRequest.requester_id == user.id).delete(synchronize_session=False)
     db.query(MCPSidecar).filter(MCPSidecar.owner_id == user.id).delete(synchronize_session=False)
+    db.query(MCPOAuthRefreshToken).filter(MCPOAuthRefreshToken.user_id == user.id).delete(synchronize_session=False)
     # Metering rows first: their user_id FK is ON DELETE CASCADE, but an explicit
     # delete is what actually clears them on engines that do not enforce FKs
     # (and it keeps this helper the ONE place that knows what an account owns).

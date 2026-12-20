@@ -47,7 +47,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from api import mcp_bridge, mcp_oauth, signed_files
+from api import mcp_bridge, mcp_oauth, mcp_oauth_inbound, signed_files
 from api.mcp_endpoints import (
     MCP_STREAM_PATH,
     TEMPLATE_REGISTRY,
@@ -626,7 +626,16 @@ class MCPStreamAuthMiddleware:
         ):
             user, status_code, detail = await asyncio.to_thread(self._resolve_user_sync, scope)
             if user is None:
-                await self._send_json(send, status_code, {"detail": detail})
+                extra_headers = []
+                if status_code == 401:
+                    # RFC 9728 discovery for MCP clients: name the resource
+                    # metadata in WWW-Authenticate so an OAuth-capable client
+                    # (Gemini, Claude Desktop, Cursor) can start the flow from
+                    # the bare URL. Non-OAuth clients (tool keys) never see
+                    # this - their 401s keep the plain JSON detail.
+                    extra_headers = [[b"www-authenticate",
+                                      f'Bearer resource_metadata="{mcp_oauth.oauth_base_url()}{mcp_oauth_inbound.PRM_PATH}"'.encode("ascii")]]
+                await self._send_json(send, status_code, {"detail": detail}, extra_headers)
                 return
             # Same per-user budget as the proxy routes: one shared instance,
             # so a client cannot split the budget across the two MCP
@@ -681,11 +690,16 @@ class MCPStreamAuthMiddleware:
             db.close()
 
     @staticmethod
-    async def _send_json(send: Any, status_code: int, payload: dict) -> None:
+    async def _send_json(send: Any, status_code: int, payload: dict, extra_headers: list | None = None) -> None:
         body = json.dumps(payload).encode("utf-8")
+        headers = [
+            [b"content-type", b"application/json"],
+            [b"content-length", str(len(body)).encode()],
+        ]
+        headers.extend(extra_headers or [])
         await send({
             "type": "http.response.start",
             "status": status_code,
-            "headers": [[b"content-type", b"application/json"], [b"content-length", str(len(body)).encode()]],
+            "headers": headers,
         })
         await send({"type": "http.response.body", "body": body})

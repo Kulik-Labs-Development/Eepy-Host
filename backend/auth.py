@@ -59,14 +59,24 @@ def create_access_token(data: dict, expires_delta: timedelta | None = None) -> s
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 
 
-def decode_access_token(token: str) -> dict | None:
+def decode_access_token(token: str, allow_mcp_oauth: bool = False) -> dict | None:
     """Decode and validate a JWT. Returns the payload, or None on ANY failure.
 
     The allowed algorithm list is pinned to HS256 — this is what prevents
     algorithm-confusion attacks (e.g. 'none' or RS/HS key-type swapping).
     PyJWT validates 'exp' (and 'nbf'/'iat') automatically.
+
+    Tokens marked kind="mcp-oauth" (inbound MCP OAuth access tokens, see
+    api/mcp_oauth_inbound.py) are REJECTED by default: they must only ever
+    resolve on the MCP proxy / stream / connection-test routes, and
+    api.mcp_endpoints._resolve_scoped_user is the single place that opts in
+    with allow_mcp_oauth=True (and even there only on those routes). Every
+    session route calls the default and therefore never accepts one.
     """
     try:
-        return jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
     except jwt.PyJWTError:
         return None
+    if payload.get("kind") == "mcp-oauth" and not allow_mcp_oauth:
+        return None
+    return payload
