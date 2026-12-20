@@ -53,6 +53,7 @@ export const APP_ICONS: Record<string, string> = {
   outlook_personal: '/app-icons/outlook.png',
   outlook_business: '/app-icons/outlook.png',
   truenas: '/app-icons/truenas.png',
+  steam: '/app-icons/steam.png',
 };
 
 export function templateIcon(templateId: string): string | null {

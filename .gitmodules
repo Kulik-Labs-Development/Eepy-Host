@@ -49,3 +49,6 @@
 [submodule "integrations/truenas-mcp"]
 	path = integrations/truenas-mcp
 	url = https://github.com/truenas/mcp
+[submodule "integrations/steam-mcp"]
+	path = integrations/steam-mcp
+	url = https://github.com/dsp/mcp-server-steam

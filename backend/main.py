@@ -3367,6 +3367,179 @@ def seed_mcp_templates():
         enabled_global=True,
     )
 
+    # Steam (Template #28): the dsp/mcp-server-steam sidecar (pinned submodule
+    # integrations/steam-mcp @ 678c3ff = tag v2.0.0) - the Rust "Steam advisor"
+    # MCP server: library and play time, taste profile, store facts, buy
+    # advice, deals, recommendations, plus persistent user-preference
+    # memories. A THIN WRAP: this integration owns no tool code - the catalog
+    # and the engine stay upstream, so an upstream update is a pin bump.
+    #
+    # Transport: upstream's `http` mode (streamable-HTTP on :8080 at /mcp)
+    # with token auth: the bridge mints a fresh MCP_AUTH_TOKENS per spawn
+    # (64-hex generated secret; upstream requires 32+ chars) and presents it
+    # as the Bearer on every request. Everyone acts as the user's STEAM_ID
+    # (env mapping) - the per-user identity is the card's own fields. The
+    # upstream's Host check accepts only localhost, the listen address, or
+    # the --public-url host, and the bridge dials the container IP, so the
+    # seed pins MCP_PUBLIC_URL to the fixed dial name eepy-sidecar:8080 and
+    # the bridge sends that Host on every request (the Portainer fixed-Host
+    # shape).
+    #
+    # Persistence: saved memories and the recommendation log live in
+    # upstream's SQLite at STEAM_MCP_DATA_DIR; the seed carries cache_dir
+    # /data so the bridge mounts the per-credential named volume there (the
+    # Outlook token-cache shape) - memories survive sidecar reaps and the
+    # volume dies with the owning connection.
+    #
+    # NOTE: the upstream is alpha - v2 has not been run against the live
+    # Steam Web API or a hosted client (upstream README, Known limits), so
+    # the first real connection is the first live test (stated in the card).
+    steam = MCPTemplate(
+        id="steam",
+        name="Steam",
+        repo_url="https://github.com/dsp/mcp-server-steam",
+        description=(
+            "A Steam advisor for your own account (the mcp-server-steam "
+            "tool set): what you have played and for how long, your taste "
+            "profile, store facts for any game, buy-now-or-wait advice, "
+            "deals within your rules, what to play from your backlog, and "
+            "preferences that persist (no horror, under a budget, must run "
+            "on Deck). Setup: a free Steam Web API key (steamcommunity.com/"
+            "dev/api) and your SteamID64 - the 17-digit number is the "
+            "stable choice. Your profile's Game details must be visible for "
+            "the library tools. Alpha upstream: it has not been widely run "
+            "against the live Steam API, so the first calls are the first "
+            "live test."
+        ),
+        config_schema={
+            "category": "Gaming",
+            "type": "object",
+            "properties": {
+                "STEAM_API_KEY": {
+                    "type": "password",
+                    "label": "Steam Web API Key",
+                    "placeholder": "key from steamcommunity.com/dev/api",
+                    "help": (
+                        "A free Web API key from https://steamcommunity.com/"
+                        "dev/api (one per domain). Needed for the library, "
+                        "play history and wishlist tools; store search, "
+                        "game facts, buy advice and deals work without it, "
+                        "with ownership and taste reported as unknown."
+                    ),
+                    "required": True,
+                },
+                "STEAM_ID": {
+                    "type": "text",
+                    "label": "SteamID64",
+                    "placeholder": "76561197... (17 digits)",
+                    "help": (
+                        "The Steam account to act as: your 17-digit "
+                        "SteamID64 (the stable choice), your profile URL, "
+                        "or a custom profile name (names need the API key "
+                        "to resolve and can be changed and taken). Your "
+                        "profile's Game details must be visible for the "
+                        "library tools."
+                    ),
+                    "required": True,
+                },
+                "ITAD_API_KEY": {
+                    "type": "password",
+                    "label": "IsThereAnyDeal API Key (optional)",
+                    "placeholder": "isthereanydeal.com key",
+                    "help": (
+                        "Optional: an IsThereAnyDeal key adds price history "
+                        "(lowest ever, usual sale price) to buy advice and "
+                        "deals."
+                    ),
+                    "required": False,
+                },
+                "STEAM_COUNTRY": {
+                    "type": "text",
+                    "label": "Store region (optional)",
+                    "placeholder": "DE, GB, US",
+                    "help": (
+                        "Optional two-letter store region for prices (such "
+                        "as DE or GB - not UK). Defaults to the country on "
+                        "your profile, or US."
+                    ),
+                    "required": False,
+                },
+                "STEAM_LANGUAGE": {
+                    "type": "text",
+                    "label": "Store language (optional)",
+                    "placeholder": "english",
+                    "help": (
+                        "Optional store language the way Steam names it "
+                        "(such as german, not de). Defaults to english."
+                    ),
+                    "required": False,
+                },
+            },
+            "required": ["STEAM_API_KEY", "STEAM_ID"],
+        },
+        image_tag="ghcr.io/kulik-labs-development/eepy-host-steam",
+        runtime="mcp-server",
+        runtime_config={
+            "image": "ghcr.io/kulik-labs-development/eepy-host-steam:latest",
+            # Subprocess path is NOT wired (image-only, the GA/remarkable
+            # posture): the upstream is a Rust workspace (rust-version 1.88,
+            # edition 2024) and the production path is the docker sidecar.
+            "command": ["mcp-server-steam", "http"],
+            "cwd": "integrations/steam-mcp",
+            # Static env pins the listen + auth contract; the bridge
+            # overlays the mapped credentials and the generated token.
+            "env": {
+                "MCP_AUTH": "token",
+                "MCP_LISTEN": "0.0.0.0:8080",
+                # The upstream's Host check accepts only localhost, the
+                # listen address, or this public-url host - the bridge dials
+                # the container IP, so the fixed name plus the fixed Host
+                # header below is the dial contract (the Portainer shape).
+                "MCP_PUBLIC_URL": "http://eepy-sidecar:8080",
+            },
+            "endpoint": "/mcp",
+            "port": "8080",
+            # Credentials ride env vars 1:1 (the upstream reads all five
+            # from the environment; the optional ones stay unset when the
+            # card fields are blank and the upstream defaults apply).
+            "env_mapping": {
+                "STEAM_API_KEY": "STEAM_API_KEY",
+                "STEAM_ID": "STEAM_ID",
+                "ITAD_API_KEY": "ITAD_API_KEY",
+                "STEAM_COUNTRY": "STEAM_COUNTRY",
+                "STEAM_LANGUAGE": "STEAM_LANGUAGE",
+            },
+            # Per-sidecar bearer gate: a fresh 64-hex token per spawn
+            # (upstream wants 32+ chars), presented on every request.
+            "generated_secrets": ["MCP_AUTH_TOKENS"],
+            "headers": {
+                "Authorization": "Bearer {{MCP_AUTH_TOKENS}}",
+                "Host": "eepy-sidecar:8080",
+            },
+            # Named volume backing STEAM_MCP_DATA_DIR: the memories and the
+            # recommendation log survive sidecar reaps (the Outlook
+            # cache_dir shape).
+            "cache_dir": "/data",
+            # Read-only probe for POST /config/{id}/test: get_profile
+            # answers from the live Steam API with the user's key, so a bad
+            # key (or a private Game-details page) fails the dashboard test
+            # loudly instead of silently passing.
+            "test_tool": {"name": "get_profile", "arguments": {}},
+            # The full tool set (14 tools at the pin, from the upstream
+            # README): 9 read/advisory + 5 memory management.
+            "tool_names": [
+                "get_profile", "get_library", "get_recent_activity",
+                "get_taste_profile", "search_games", "get_game",
+                "get_buy_advice", "get_wishlist", "find_deals",
+                "recommend_games",
+                "save_memory", "list_memories", "update_memory",
+                "delete_memory", "delete_all_memories",
+            ],
+        },
+        approved_by_admin=True,
+        enabled_global=True,
+    )
+
 
     db = SessionLocal()
     try:
@@ -3377,7 +3550,7 @@ def seed_mcp_templates():
                     homeassistant,
                     elevenlabs,
                     x, zoho, atlassian, immich, google_analytics,
-                    remarkable, outlook_personal, outlook_business, truenas):
+                    remarkable, outlook_personal, outlook_business, truenas, steam):
             existing = db.query(MCPTemplate).filter(MCPTemplate.id == spec.id).first()
             if existing:
                 existing.name = spec.name

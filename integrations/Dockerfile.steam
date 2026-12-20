@@ -1,0 +1,45 @@
+# Build the pinned integrations/steam-mcp submodule (upstream
+# dsp/mcp-server-steam, tag v2.0.0) into the eepy-host-steam sidecar image.
+# Context = repo root. Mirrors the upstream Dockerfile (rust builder +
+# distroless nonroot runtime; rust-toolchain.toml is deliberately NOT copied
+# into the build context so rustup keeps the image's stable toolchain).
+# The one delta: the sidecar runs upstream's http mode (streamable-HTTP on
+# :8080, token auth) instead of stdio, because the eepy bridge dials
+# streamable-HTTP.
+FROM rust:1-slim-bookworm AS build
+WORKDIR /src
+
+COPY integrations/steam-mcp/Cargo.toml integrations/steam-mcp/Cargo.lock ./
+COPY integrations/steam-mcp/crates ./crates
+COPY integrations/steam-mcp/skills ./skills
+
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target \
+    cargo build --release --locked -p mcp-server-steam \
+ && cp target/release/mcp-server-steam /mcp-server-steam \
+ && mkdir /data
+
+# Runtime stage: glibc, CA certificates and an unprivileged user, no shell
+# (the upstream's own runtime base).
+FROM gcr.io/distroless/cc-debian12:nonroot
+
+LABEL org.opencontainers.image.title="eepy-host-steam" \
+      org.opencontainers.image.description="mcp-server-steam v2 sidecar for Eepy Host: Steam advisor tools (library, play history, taste, buy advice, deals, recommendations, memories) over streamable-HTTP with token auth." \
+      org.opencontainers.image.source="https://github.com/dsp/mcp-server-steam" \
+      org.opencontainers.image.licenses="MIT"
+
+COPY --from=build /mcp-server-steam /usr/local/bin/mcp-server-steam
+# Saved preferences and the cache live here; the eepy bridge mounts a
+# per-credential named volume at this path (the seed's cache_dir) so
+# memories survive sidecar reaps.
+COPY --from=build --chown=nonroot:nonroot /data /data
+ENV STEAM_MCP_DATA_DIR=/data
+VOLUME /data
+
+EXPOSE 8080
+
+# http mode: streamable-HTTP on :8080 at /mcp, token auth - the bridge
+# mints MCP_AUTH_TOKENS fresh per spawn and presents it as the Bearer on
+# every request. The fixed Host it sends matches MCP_PUBLIC_URL in the
+# seed's static env (upstream's Host check).
+CMD ["mcp-server-steam", "http", "--listen", "0.0.0.0:8080", "--auth", "token"]

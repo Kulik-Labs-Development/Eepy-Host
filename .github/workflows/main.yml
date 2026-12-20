@@ -276,6 +276,22 @@ jobs:
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-truenas:latest
           labels: ${{ steps.meta.outputs.labels }}
 
+      - name: Build and push Steam MCP sidecar image
+        # Built from the integrations/steam-mcp submodule (upstream
+        # dsp/mcp-server-steam, pinned at tag v2.0.0 = 678c3ff) so the
+        # deployed sidecar always matches the exact upstream commit this
+        # repo pins. The upstream is a Rust workspace with a native
+        # streamable-HTTP endpoint; the image runs http mode on :8080 with
+        # token auth (the bridge mints the per-sidecar bearer; see
+        # Dockerfile.steam).
+        uses: docker/build-push-action@v5
+        with:
+          context: ./
+          file: ./integrations/Dockerfile.steam
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-steam:latest
+          labels: ${{ steps.meta.outputs.labels }}
+
       - name: Build and push Frontend image
         # The public analytics ids (GA4 + Clarity) are baked into the client
         # bundle as build args from repo secrets; unset = no analytics tags.

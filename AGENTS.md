@@ -570,6 +570,29 @@ docker container in production), short-lived and idle-reaped.
   frontend/public/app-icons/truenas.png. Subprocess dev path needs a one-time
   `yarn install --immutable && yarn build` in the submodule plus a hand-written
   config; production uses the docker backend.
+ - Steam is Template #28, a THIN WRAP on the modular pattern from the
+ `integrations/steam-mcp` git submodule (github.com/dsp/mcp-server-steam -
+ MIT, Rust workspace, 14 tools: library / play time / taste profile, store
+ facts, buy advice, deals, recommendations + 5 memory tools; pinned at tag
+ v2.0.0 = 678c3ff). The upstream is alpha (v2 has not been run against the
+ live Steam Web API or a hosted client - stated in the card description).
+ Native streamable-HTTP in upstream's `http` mode on :8080 at /mcp - no
+ stdio->HTTP adapter leg; integrations/Dockerfile.steam mirrors the upstream
+ Dockerfile (rust builder + distroless nonroot) and runs token auth. The
+ bridge mints `MCP_AUTH_TOKENS` per sidecar (generated_secrets; 64-hex, the
+ upstream wants 32+ chars) and sends it as the `Authorization` header plus a
+ fixed `Host: eepy-sidecar:8080` matching the seed's static-env
+ MCP_PUBLIC_URL (the upstream's Host check accepts only localhost, the
+ listen address, or the public-url host, and the bridge dials the container
+ IP - the Portainer fixed-Host shape). Credentials ride env 1:1
+ (STEAM_API_KEY, STEAM_ID, optional ITAD_API_KEY / STEAM_COUNTRY /
+ STEAM_LANGUAGE). The seed carries cache_dir /data = the named volume
+ backing the upstream's SQLite (STEAM_MCP_DATA_DIR), so memories and the
+ recommendation log survive sidecar reaps (the Outlook cache_dir shape) and
+ the volume dies with the owning connection. test_tool = get_profile (a
+ live Steam call - a bad key or hidden Game details fails the dashboard
+ test loudly). Subprocess dev path NOT wired (image-only; the upstream is a
+ Rust workspace - the GA/remarkable posture).
  - The unified proxy (`/api/mcp/proxy/{template_id}/{tool_name}`) routes by
   template `runtime`: `mcp-server` → generic bridge (`api/mcp_bridge.py`),
   `native` → hardcoded `TEMPLATE_REGISTRY` (HappyFox reference path, kept for
@@ -858,6 +881,10 @@ docker container in production), short-lived and idle-reaped.
 │   │                         #    scripts/docker-context.mjs; wraps the
 │   │                         #    stdio-only server with pinned supergateway
 │   │                         #    stdio->streamable-HTTP on :3000 at /mcp)
+│   ├── Dockerfile.steam     #   (mirrors the upstream Dockerfile: rust
+│   │                         #    builder + distroless nonroot; the sidecar
+│   │                         #    runs upstream's http mode on :8080 with
+│   │                         #    token auth - see the Template #28 note)
 │   ├── eepy-truenas-entrypoint.sh # (materializes the upstream config.json from
 │   │                         #    the sidecar env at spawn, mode 0600; sets the
 │   │                         #    read-only default; owns no tool code)
@@ -874,7 +901,8 @@ docker container in production), short-lived and idle-reaped.
 │   ├── invoiceninja-mcp/     # GIT SUBMODULE → Glitch3dPenguin/Invoice-Ninja-MCP
 │   ├── remarkable-mcp/       # GIT SUBMODULE → SamMorrowDrums/remarkable-mcp
 │   ├── outlook-mcp/          # GIT SUBMODULE → Glitch3dPenguin/microsoft-outlook-mcp
-│   └── truenas-mcp/          # GIT SUBMODULE → truenas/mcp (tag v0.1.17)
+│   ├── truenas-mcp/          # GIT SUBMODULE → truenas/mcp (tag v0.1.17)
+│   └── steam-mcp/            # GIT SUBMODULE → dsp/mcp-server-steam (tag v2.0.0 = 678c3ff)
 └── assets/
 ```
 
@@ -1761,7 +1789,7 @@ proxies each `tools/call` to `POST /api/mcp/proxy/{template}/{tool}`):
   (a plain clone leaves the submodule dir empty until
   `git submodule update --init`).
 - **Two CI workflows, both on push to main:** `CI` (ruff+pytest, eslint+tsc —
-  no image builds) and   `Build and Push to GHCR`, which builds **eighteen**
+  no image builds) and   `Build and Push to GHCR`, which builds **nineteen**
   images: `eepy-host-backend`, `eepy-host-frontend`, `eepy-host-happyfox`
   (sidecar, built from the submodule via `integrations/Dockerfile.happyfox`),
   `eepy-host-ebay` (sidecar, via `integrations/Dockerfile.ebay`),
@@ -1791,15 +1819,19 @@ proxies each `tools/call` to `POST /api/mcp/proxy/{template}/{tool}`):
   and `eepy-host-truenas` (sidecar, via `integrations/Dockerfile.truenas`
   - built from the integrations/truenas-mcp submodule at tag v0.1.17;
   stdio-only upstream wrapped with the pinned supergateway adapter)
+  and `eepy-host-steam` (sidecar, via `integrations/Dockerfile.steam`
+  - built from the integrations/steam-mcp submodule at tag v2.0.0 = 678c3ff;
+  Rust workspace, the upstream's own Dockerfile shape; http + token-auth
+  mode)
   — all sidecars built with the repo root as build context. So every push to
   main refreshes all deployed images.
   - **Seed roll-forward:** `seed_mcp_templates()` in `main.py` updates the
-  existing seeded rows' (all twenty-nine seeded specs - happyfox, ebay, portainer,
+  existing seeded rows' (all thirty seeded specs - happyfox, ebay, portainer,
   warden, proxmox, trmm, trmm_exec, clarity, bookstack, cloudflare,
   cloudflare_full, uber, ubereats,
   spotify, mercury, ghost, b2, invoiceninja, homeassistant, elevenlabs, x, zoho,
   atlassian, immich, google_analytics, remarkable, outlook_personal,
-  outlook_business, truenas) `runtime`,
+  outlook_business, truenas, steam) `runtime`,
   `runtime_config`, `config_schema`, `image_tag`, and approval flags on
   **every boot** (idempotent). That is how spec changes reach the live DB —
   pushing a backend change is enough; no manual DB edit needed.
