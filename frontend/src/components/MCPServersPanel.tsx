@@ -166,6 +166,22 @@ export default function MCPServersPanel({ mode }: Props) {
         </button>
       </header>
 
+      {mode === 'mine' && (
+        <section className="panel p-4 sm:p-5" aria-label="Connect an OAuth-capable MCP client">
+          <h3 className="font-pixel font-bold text-sm text-ink text-px-sm mb-1.5">
+            Connect an OAuth-capable MCP client
+          </h3>
+          <p className="font-body text-sm text-ink-dim mb-3">
+            In Gemini (or Claude Desktop, Cursor, or another OAuth-capable client), open the MCP
+            server connection dialog and paste this URL into the MCP Server URL field. The client
+            runs the OAuth handshake - you sign in to this account and approve the connection.
+          </p>
+          <code className="well block w-full min-w-0 text-[15px] px-3 py-2 text-eepy-sage break-all font-console leading-snug">
+            {`${getApiUrl()}/api/mcp/mcp`}
+          </code>
+        </section>
+      )}
+
       {error && (
         <Reveal className="p-4 bg-eepy-ember/10 border-2 border-eepy-ember/50 text-eepy-ember text-sm font-body flex items-center justify-between">
           <span>{error}</span>
