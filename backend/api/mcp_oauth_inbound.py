@@ -201,7 +201,11 @@ def _login_body(ctx: str, error: str | None = None) -> str:
   <label for="pw">Password</label>
   <input type="password" id="pw" name="password" autocomplete="current-password" required>
   <div class="row"><button type="submit" class="blush">Sign in</button></div>
-</form>"""
+</form>
+<label>4 - how to get here</label>
+<p>In Gemini, open "Connect to an MCP server" and drop this link into the MCP Server URL field - that is the only step on your side.</p>
+<p><code>{_base()}{MCP_ENDPOINT_PATH}</code></p>
+"""
 
 
 def _consent_body(ctx: str, client_name: str, scope: str) -> str:
