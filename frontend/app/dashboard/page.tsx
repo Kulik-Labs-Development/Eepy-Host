@@ -40,11 +40,11 @@ export default function OverviewPage() {
   const [panelOpen, setPanelOpen] = useState(false);
   const [mcpPanelOpen, setMcpPanelOpen] = useState(false);
 
-  // The Overview's focal layer: the two connector panels, then the 3-card
+  // The Overview's focal layer: the three connector panels, then the 3-card
   // grid - one stagger wave on first mount (play stays 1, so a re-render
   // never replays it). The header is chrome and never participates.
   const rootRef = useRef<HTMLDivElement>(null);
-  useStaggerIn(rootRef, 1, 3);
+  useStaggerIn(rootRef, 1, 4);
 
   const hasActiveKey = activeKeys.some((k) => k.is_active);
   // "Connected" = the user has an active Eepy API key AND at least one active
@@ -212,6 +212,29 @@ export default function OverviewPage() {
             <Bot size={15} />
             {owState === 'connected' ? 'Manage MCP Connection' : 'Set Up MCP Connection'}
           </button>
+        </div>
+      </section>
+
+      {/* OAuth-capable MCP clients (Gemini et al) - URL-paste on-ramp, no eepy-side setup */}
+      <section data-stagger className="stagger panel pixel-caps p-4 sm:p-6 md:p-8 [--cap:theme('colors.eepy.blush')]">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-4">
+            <div className="well p-3 shrink-0 text-eepy-blush">
+              <Plug size={22} />
+            </div>
+            <div>
+              <h3 className="font-pixel font-bold text-xl text-ink">Gemini & MCP Clients</h3>
+              <p className="text-ink-faint font-body text-sm mt-2 max-w-xl leading-relaxed">
+                Gemini and other OAuth-capable MCP clients connect by URL only - no API key. Open
+                the MCP server connection dialog in the client and paste this URL into the MCP
+                Server URL field. The client runs the OAuth handshake; you sign in to your Eepy
+                account and approve.
+              </p>
+            </div>
+          </div>
+          <code className="well shrink-0 text-[15px] px-3 py-2 text-eepy-sage break-all font-console leading-snug self-start sm:self-auto">
+            {`${getApiUrl()}/api/mcp/mcp`}
+          </code>
         </div>
       </section>
 
