@@ -3,7 +3,19 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import { useAuth } from '@/context/AuthContext';
-import { Plug, PlugZap, Crown, Check, X } from 'lucide-react';
+import {
+  Plug,
+  PlugZap,
+  Crown,
+  Check,
+  Copy,
+  Eye,
+  Loader2,
+  Lock,
+  MoreHorizontal,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { getApiUrl } from '@/lib/api';
 import OpenWebUIExportPanel from '@/src/components/OpenWebUIExportPanel';
 import AIPlatformConnectorPanel from '@/src/components/AIPlatformConnectorPanel';
@@ -26,6 +38,17 @@ interface PlatformConnection {
   display_name: string;
   created_at: string;
   updated_at: string | null;
+}
+
+// The Eepy API keys section's rows (12-20 round 3): the account-wide Tool
+// API Key list the two key-carrying platform flows used to render inside
+// themselves - the flow separation moved the management here.
+interface ToolKey {
+  id: number;
+  name: string;
+  key_prefix: string;
+  is_active: boolean;
+  can_reveal?: boolean;
 }
 
 // The Active Connections card icons (per saved platform key; custom falls
@@ -80,16 +103,33 @@ export default function OverviewPage() {
   // was opened for (opencode / claude-desktop / cursor).
   const [flow, setFlow] = useState<'openwebui' | 'mcp' | 'gemini' | 'custom' | null>(null);
   const [mcpClient, setMcpClient] = useState<McpClientKey | null>(null);
+  // 'setup' = the flow was opened from the Connect wizard (a fresh run: it
+  // ends in the save-as-platform step); 'rerun' = opened from an Active
+  // Connections card's Edit button (the record already exists: the flow
+  // shows only its own steps, no save step - re-saving would duplicate the
+  // card).
+  const [flowMode, setFlowMode] = useState<'setup' | 'rerun'>('setup');
   const [wizardOpen, setWizardOpen] = useState(false);
   // The user's connected platforms (the save-as-platform records) - the
   // Active Connections section renders one card per row.
   const [platforms, setPlatforms] = useState<PlatformConnection[]>([]);
   const [editingPlatform, setEditingPlatform] = useState<number | null>(null);
   const [editName, setEditName] = useState('');
-  // The stats block's other three numbers: active API tokens (the
-  // /api/mcp/api-keys fetch the rework had dropped) + the account-wide
-  // 30-day call total (null = the fetch has not resolved yet).
-  const [activeKeyCount, setActiveKeyCount] = useState(0);
+  // The Eepy API keys section (12-20 round 3): the full account-wide key
+  // list. The stats block's "Active Eepy API tokens" number is this list's
+  // active count. keysLoaded = the fetch has resolved (so the empty state
+  // only shows for a genuinely empty list, not while loading).
+  const [apiKeys, setApiKeys] = useState<ToolKey[]>([]);
+  const [keysLoaded, setKeysLoaded] = useState(false);
+  const [keysError, setKeysError] = useState('');
+  const [keyMenuFor, setKeyMenuFor] = useState<number | null>(null);
+  const [revealFor, setRevealFor] = useState<ToolKey | null>(null);
+  const [revealPassword, setRevealPassword] = useState('');
+  const [revealBusy, setRevealBusy] = useState(false);
+  const [revealError, setRevealError] = useState('');
+  const [revealedKey, setRevealedKey] = useState<string | null>(null);
+  const [copiedRevealed, setCopiedRevealed] = useState(false);
+  // The account-wide 30-day call total (null = the fetch has not resolved yet).
   const [usageSummary, setUsageSummary] = useState<{
     calls: number;
     responses: number;
@@ -98,11 +138,11 @@ export default function OverviewPage() {
   } | null>(null);
 
   // The Overview's focal layer: the Connect section, Active Connections,
-  // the stats block, then the 3-card grid - one stagger wave on first
-  // mount (play stays 1, so a re-render never replays it). The header is
-  // chrome and never participates.
+  // the Eepy API keys section, the stats block, then the 3-card grid - one
+  // stagger wave on first mount (play stays 1, so a re-render never replays
+  // it). The header is chrome and never participates.
   const rootRef = useRef<HTMLDivElement>(null);
-  useStaggerIn(rootRef, 1, 4);
+  useStaggerIn(rootRef, 1, 5);
 
   useEffect(() => {
     async function fetchLatestProfile() {
@@ -140,9 +180,12 @@ export default function OverviewPage() {
       }
       if (keysRes.ok) {
         const data = await keysRes.json();
-        const list: { is_active: boolean }[] = Array.isArray(data) ? data : [];
-        setActiveKeyCount(list.filter((k) => k.is_active).length);
+        setApiKeys(Array.isArray(data) ? data : []);
+        setKeysError('');
+      } else {
+        setKeysError('Could not load your Eepy API keys.');
       }
+      setKeysLoaded(true);
       if (usageRes.ok) {
         setUsageSummary(await usageRes.json());
       }
@@ -171,7 +214,11 @@ export default function OverviewPage() {
     loadPlatforms();
   }, [loadConfigs, loadPlatforms]);
 
+  // The Active Connections card's Edit button: re-run ONE platform's flow
+  // (the troubleshoot path) - scoped to that platform, and without its
+  // save-as-platform step (the record already exists).
   const openPlatformFlow = (platform: string) => {
+    setFlowMode('rerun');
     if (platform === 'custom') setFlow('custom');
     else if (platform === 'open-webui') setFlow('openwebui');
     else if (platform === 'gemini') setFlow('gemini');
@@ -208,6 +255,81 @@ export default function OverviewPage() {
     } catch {
       // Offline backend - keep last known state.
     }
+  };
+
+  // Eepy API keys section actions (the key management the platform flows
+  // used to carry): Revoke is soft (the row stays listed), Remove entry is
+  // hard (revoked rows only), View key is password-gated (the reveal route).
+  const revokeKey = async (keyId: number) => {
+    setKeyMenuFor(null);
+    try {
+      const res = await fetch(`${getApiUrl()}/api/mcp/api-keys/${keyId}`, {
+        method: 'DELETE',
+        headers: authHeaders(),
+      });
+      if (res.ok) {
+        setApiKeys((prev) => prev.map((k) => (k.id === keyId ? { ...k, is_active: false } : k)));
+      } else {
+        setKeysError('Failed to revoke the key.');
+      }
+    } catch {
+      setKeysError('Could not reach the backend.');
+    }
+  };
+
+  const removeKey = async (keyId: number) => {
+    setKeyMenuFor(null);
+    try {
+      const res = await fetch(`${getApiUrl()}/api/mcp/api-keys/${keyId}?hard=true`, {
+        method: 'DELETE',
+        headers: authHeaders(),
+      });
+      if (res.ok) {
+        setApiKeys((prev) => prev.filter((k) => k.id !== keyId));
+      } else {
+        setKeysError('Failed to remove the key.');
+      }
+    } catch {
+      setKeysError('Could not reach the backend.');
+    }
+  };
+
+  const closeReveal = () => {
+    setRevealFor(null);
+    setRevealPassword('');
+    setRevealError('');
+    setRevealedKey(null);
+  };
+
+  const submitReveal = async () => {
+    if (!revealFor) return;
+    setRevealBusy(true);
+    setRevealError('');
+    try {
+      const res = await fetch(`${getApiUrl()}/api/mcp/api-keys/${revealFor.id}/reveal`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ password: revealPassword }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `Backend returned ${res.status}`);
+      setRevealedKey(data.key);
+    } catch (err) {
+      setRevealError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRevealBusy(false);
+    }
+  };
+
+  const copyRevealed = () => {
+    if (!revealedKey) return;
+    navigator.clipboard
+      .writeText(revealedKey)
+      .then(() => {
+        setCopiedRevealed(true);
+        setTimeout(() => setCopiedRevealed(false), 1500);
+      })
+      .catch(() => {});
   };
 
   return (
@@ -366,6 +488,93 @@ export default function OverviewPage() {
         )}
       </section>
 
+      {/* Eepy API keys (12-20 round 3): the account-wide Tool API Key list
+          - the management surface the two key-carrying platform flows used
+          to render inside themselves (their step 1 keeps key creation + the
+          just-created key only, so a flow never shows the user's other
+          connections). One key unlocks every Eepy MCP route; View key is
+          password-gated (the reveal route), Revoke is soft (the row stays
+          listed), Remove entry is hard (revoked rows only). */}
+      <section data-stagger className="stagger panel pixel-caps p-4 sm:p-6 md:p-8 [--cap:theme('colors.eepy.blush')]">
+        <h3 className="font-pixel font-bold text-xl text-eepy-blush mb-1">Eepy API keys</h3>
+        <p className="text-ink-faint font-body text-sm mb-5">
+          One key unlocks every Eepy MCP route - the platform setup flows create them in their first step.
+          View, revoke, or remove a key below; re-viewing a key requires your password.
+        </p>
+        {keysError && (
+          <p className="text-sm text-eepy-ember mb-4 bg-eepy-ember/10 border-l-4 border-eepy-ember p-3 font-body">{keysError}</p>
+        )}
+        {!keysLoaded ? (
+          <p className="text-sm text-ink-dim font-body">Loading your Eepy API keys...</p>
+        ) : apiKeys.length === 0 ? (
+          <p className="text-sm text-ink-dim font-body">
+            No API keys yet - a platform setup flow creates one when you need it.
+          </p>
+        ) : (
+          <div className="space-y-2 max-w-2xl">
+            {apiKeys.map((k) => (
+              <div key={k.id} className="card flex items-center justify-between px-3 py-2 gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className={`led ${k.is_active ? 'bg-eepy-sage' : 'bg-ink-dim'}`}
+                    title={k.is_active ? 'Active' : 'Revoked'}
+                  />
+                  <span className="text-[15px] text-ink font-body truncate">{k.name}</span>
+                  <code className="text-[11px] text-ink-faint font-console shrink-0">
+                    {k.key_prefix}
+                    <span className="text-ink-dim">…</span>
+                  </code>
+                  {!k.is_active && <span className="text-[11px] font-body text-ink-dim">revoked</span>}
+                </div>
+                <div className="relative shrink-0">
+                  <button
+                    onClick={() => setKeyMenuFor(keyMenuFor === k.id ? null : k.id)}
+                    className="btn-icon"
+                    title="Key options"
+                    aria-label={`Options for key ${k.name}`}
+                  >
+                    <MoreHorizontal size={15} />
+                  </button>
+                  {keyMenuFor === k.id && (
+                    <>
+                      <div className="fixed inset-0 z-40" onClick={() => setKeyMenuFor(null)} />
+                      <div className="absolute right-0 top-8 z-50 w-44 card p-1 shadow-pixel">
+                        {k.can_reveal && (
+                          <button
+                            onClick={() => {
+                              setKeyMenuFor(null);
+                              setRevealFor(k);
+                            }}
+                            className="w-full text-left text-[11px] font-body font-semibold text-ink-soft hover:bg-night-raise hover:text-ink px-2.5 py-1.5 flex items-center gap-1.5"
+                          >
+                            <Eye size={13} /> View key
+                          </button>
+                        )}
+                        {k.is_active ? (
+                          <button
+                            onClick={() => revokeKey(k.id)}
+                            className="w-full text-left text-[11px] font-body font-semibold text-eepy-ember hover:bg-eepy-ember/10 px-2.5 py-1.5 flex items-center gap-1.5"
+                          >
+                            <Trash2 size={13} /> Revoke
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => removeKey(k.id)}
+                            className="w-full text-left text-[11px] font-body font-semibold text-eepy-ember hover:bg-eepy-ember/10 px-2.5 py-1.5 flex items-center gap-1.5"
+                          >
+                            <Trash2 size={13} /> Remove entry
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
       {/* Stats (12-20): the four overview numbers - connected platforms
           (the Active Connections count), active Eepy API tokens, MCP
           servers set up, and API calls over the last 30 days (the metering
@@ -377,7 +586,7 @@ export default function OverviewPage() {
           <p className="text-[11px] text-ink-dim font-body mt-1.5">Connected platforms</p>
         </div>
         <div className="panel pixel-caps p-4 sm:p-5 [--cap:theme('colors.eepy.sage')]">
-          <p className="font-pixel font-bold text-2xl text-ink">{activeKeyCount}</p>
+          <p className="font-pixel font-bold text-2xl text-ink">{apiKeys.filter((k) => k.is_active).length}</p>
           <p className="text-[11px] text-ink-dim font-body mt-1.5">Active Eepy API tokens</p>
         </div>
         <div className="panel pixel-caps p-4 sm:p-5 [--cap:theme('colors.eepy.lilac')]">
@@ -453,13 +662,17 @@ export default function OverviewPage() {
       {wizardOpen && (
         <AIPlatformWizard
           onClose={() => setWizardOpen(false)}
-          onOpenWebUI={() => { setWizardOpen(false); setFlow('openwebui'); }}
-          onOpenMCP={(client) => { setWizardOpen(false); setMcpClient(client); setFlow('mcp'); }}
-          onOpenGemini={() => { setWizardOpen(false); setFlow('gemini'); }}
-          onOpenCustom={() => { setWizardOpen(false); setFlow('custom'); }}
+          onOpenWebUI={() => { setWizardOpen(false); setFlowMode('setup'); setFlow('openwebui'); }}
+          onOpenMCP={(client) => { setWizardOpen(false); setFlowMode('setup'); setMcpClient(client); setFlow('mcp'); }}
+          onOpenGemini={() => { setWizardOpen(false); setFlowMode('setup'); setFlow('gemini'); }}
+          onOpenCustom={() => { setWizardOpen(false); setFlowMode('setup'); setFlow('custom'); }}
         />
       )}
 
+      {/* The save-as-platform step only renders for a 'setup' run (the
+          Connect wizard): a card's Edit re-run already has its record, so
+          re-saving would duplicate the card. onSaved also refreshes the key
+          list - the flow's step 1 can have created a key. */}
       {flow === 'openwebui' && (
         <OpenWebUIExportPanel
           onClose={() => {
@@ -467,10 +680,15 @@ export default function OverviewPage() {
             loadConfigs();
             loadPlatforms();
           }}
-          onSaved={() => {
-            setFlow(null);
-            loadPlatforms();
-          }}
+          onSaved={
+            flowMode === 'setup'
+              ? () => {
+                  setFlow(null);
+                  loadConfigs();
+                  loadPlatforms();
+                }
+              : undefined
+          }
         />
       )}
 
@@ -483,11 +701,16 @@ export default function OverviewPage() {
             loadConfigs();
             loadPlatforms();
           }}
-          onSaved={() => {
-            setFlow(null);
-            setMcpClient(null);
-            loadPlatforms();
-          }}
+          onSaved={
+            flowMode === 'setup'
+              ? () => {
+                  setFlow(null);
+                  setMcpClient(null);
+                  loadConfigs();
+                  loadPlatforms();
+                }
+              : undefined
+          }
         />
       )}
 
@@ -496,21 +719,99 @@ export default function OverviewPage() {
           onClose={() => {
             setFlow(null);
           }}
-          onSaved={() => {
-            setFlow(null);
-            loadPlatforms();
-          }}
+          onSaved={
+            flowMode === 'setup'
+              ? () => {
+                  setFlow(null);
+                  loadPlatforms();
+                }
+              : undefined
+          }
         />
       )}
 
       {flow === 'custom' && (
         <CustomPlatformPanel
           onClose={() => setFlow(null)}
-          onSaved={() => {
-            setFlow(null);
-            loadPlatforms();
-          }}
+          onSaved={
+            flowMode === 'setup'
+              ? () => {
+                  setFlow(null);
+                  loadPlatforms();
+                }
+              : undefined
+          }
         />
+      )}
+
+      {/* The Eepy API keys section's password-gated reveal (the moved key
+          management). */}
+      {revealFor && (
+        <div className="fixed inset-0 bg-night-deep/80 flex items-center justify-center p-4 z-[1000]">
+          <div className="panel pixel-caps border-eepy-blush/60 p-4 sm:p-5 max-w-sm w-full shadow-pixel-lg [--cap:theme('colors.eepy.blush')]">
+            <header className="flex items-center justify-between gap-3 mb-4 pb-3 border-b-2 border-night-line">
+              <h3 className="font-pixel font-bold text-sm flex items-center gap-2 text-ink">
+                <Lock className="text-eepy-blush" size={15} /> Re-enter your password
+              </h3>
+              <button onClick={closeReveal} className="btn-icon shrink-0" aria-label="Close">
+                <X size={16} />
+              </button>
+            </header>
+            <p className="text-xs text-ink-faint mb-3 font-body leading-relaxed">
+              Required to view the <span className="text-ink-soft font-semibold">{revealFor.name}</span> key
+              ({revealFor.key_prefix}…).
+            </p>
+            {revealedKey ? (
+              <div>
+                <div className="flex items-center gap-2">
+                  <code className="well flex-1 min-w-0 text-[14px] px-3 py-2 text-eepy-sage break-all font-console leading-snug">
+                    {revealedKey}
+                  </code>
+                  <button onClick={copyRevealed} className="btn-icon shrink-0" title="Copy key">
+                    {copiedRevealed ? <Check size={16} className="text-eepy-sage" /> : <Copy size={16} />}
+                  </button>
+                </div>
+                <p className="text-[11px] text-ink-dim mt-3 font-body leading-relaxed">
+                  Stored encrypted on the server - you can re-view it any time with your password.
+                </p>
+              </div>
+            ) : (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  submitReveal();
+                }}
+              >
+                <input
+                  type="password"
+                  value={revealPassword}
+                  onChange={(e) => setRevealPassword(e.target.value)}
+                  autoFocus
+                  placeholder="Account password"
+                  className="input-pixel w-full"
+                />
+                {revealError && (
+                  <p className="text-xs text-eepy-ember mt-2 font-body">{revealError}</p>
+                )}
+                <button
+                  type="submit"
+                  disabled={revealBusy || !revealPassword}
+                  className="btn btn-blush w-full py-2.5 text-xs flex items-center justify-center gap-2 mt-3"
+                >
+                  {revealBusy ? (
+                    <>
+                      <Loader2 size={15} className="animate-spin" /> Revealing...
+                    </>
+                  ) : (
+                    <>
+                      <Eye size={15} /> View key
+                    </>
+                  )}
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );
