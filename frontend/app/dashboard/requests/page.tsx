@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { Lightbulb, Loader2, Trash2 } from 'lucide-react';
 import { getApiUrl } from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
+import RequestCommentThread from '@/src/components/RequestCommentThread';
 
 // One row of the request feed (GET /api/requests - every row, newest first,
 // with the submitter's username from the backend's users join).
@@ -225,6 +226,9 @@ export default function RequestsPage() {
                     </button>
                   )}
                 </div>
+                {req.username === user?.username && (
+                  <RequestCommentThread requestId={req.id} canPost />
+                )}
               </div>
             ))}
           </div>

@@ -5,8 +5,11 @@ supported (POST), read the full feed newest first (GET - read-only
 transparency: there is no per-user scoping, everyone sees what others have
 asked for, with the submitter's username), and delete their own rows
 (DELETE - the per-row action on /dashboard/requests; superusers delete any
-row from the Admin Panel's cleanup). Rows are user-owned: purge_user_data
-in main.py removes them with the account.
+row from the Admin Panel's cleanup). Each request also carries a PRIVATE
+comment thread (GET/POST /{id}/comments) between the submitter and the
+superusers - never rendered on the shared feed. Rows are user-owned:
+purge_user_data in main.py removes them (and their comments) with the
+account.
 """
 
 from datetime import datetime
@@ -17,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from auth import decode_access_token
 from database import User, UserRole, get_db
-from models.mcp_models import UserPlatformRequest
+from models.mcp_models import UserPlatformRequest, UserRequestComment
 from utils.logging_setup import logger
 
 router = APIRouter(prefix="/api/requests", tags=["platform-requests"])
@@ -69,6 +72,17 @@ class PlatformRequestOut(BaseModel):
     description: str | None
     created_at: datetime
     username: str  # the submitter's username (join to users)
+
+
+class RequestCommentIn(BaseModel):
+    body: str = Field(..., max_length=2000, description="The comment text (2000 chars, the request-description cap).")
+
+
+class RequestCommentOut(BaseModel):
+    id: int
+    body: str
+    username: str  # the commenter's username (join to users)
+    created_at: datetime
 
 
 # ---------------------------------------------------------------------------
@@ -140,7 +154,79 @@ def delete_platform_request(
         raise HTTPException(status_code=403, detail="You can only delete your own requests")
     if not row:
         raise HTTPException(status_code=404, detail="Not found")
+    # Explicit comment teardown (not the declared request_id CASCADE): the
+    # same every-engine rule as the config delete's usage-row bulk update -
+    # SQLite test DBs do not enforce FKs, and the thread must die with its
+    # request everywhere.
+    db.query(UserRequestComment).filter(UserRequestComment.request_id == row.id).delete(synchronize_session=False)
     db.delete(row)
     db.commit()
     logger.info(f"User {current_user.username} deleted platform request id={request_id}")
     return {"status": "deleted", "id": request_id}
+
+
+def _request_row_or_privilege_error(
+    request_id: int, db: Session, current_user: User, action: str
+) -> UserPlatformRequest:
+    """Shared privilege gate for the comment thread routes: the superuser
+    check first, then ownership, then the 404 (the delete ordering) - a
+    third party is 403 on both known and unknown request ids, so an
+    unknown id never 404s to a caller without privilege over it.
+    """
+    row = db.query(UserPlatformRequest).filter(UserPlatformRequest.id == request_id).first()
+    is_superuser = current_user.role == UserRole.SUPERUSER
+    is_owner = row is not None and row.user_id == current_user.id
+    if not (is_superuser or is_owner):
+        raise HTTPException(status_code=403, detail=f"You can only {action} your own requests")
+    if not row:
+        raise HTTPException(status_code=404, detail="Not found")
+    return row
+
+
+@router.post("/{request_id}/comments", response_model=RequestCommentOut, status_code=201)
+def add_request_comment(
+    request_id: int,
+    body: RequestCommentIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Post a comment on a request's private thread (submitter or superuser).
+
+    Blank body is a 400 and an over-long one a 422 - the same shapes as the
+    submit endpoint (strip-then-check, Pydantic max_length).
+    """
+    row = _request_row_or_privilege_error(request_id, db, current_user, "comment on")
+    text = (body.body or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Comment body is required")
+    comment = UserRequestComment(request_id=row.id, user_id=current_user.id, body=text)
+    db.add(comment)
+    db.commit()
+    db.refresh(comment)
+    logger.info(f"User {current_user.username} commented on platform request id={row.id}")
+    return RequestCommentOut(
+        id=comment.id, body=comment.body, username=current_user.username, created_at=comment.created_at
+    )
+
+
+@router.get("/{request_id}/comments", response_model=list[RequestCommentOut])
+def list_request_comments(
+    request_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """The request's private comment thread, oldest first (submitter or
+    superuser only). Each comment carries the commenter's username +
+    created_at. Deliberately NOT part of the shared feed."""
+    row = _request_row_or_privilege_error(request_id, db, current_user, "read comments on")
+    comments = (
+        db.query(UserRequestComment, User.username)
+        .join(User, User.id == UserRequestComment.user_id)
+        .filter(UserRequestComment.request_id == row.id)
+        .order_by(UserRequestComment.created_at.asc(), UserRequestComment.id.asc())
+        .all()
+    )
+    return [
+        RequestCommentOut(id=c.id, body=c.body, username=username, created_at=c.created_at)
+        for c, username in comments
+    ]

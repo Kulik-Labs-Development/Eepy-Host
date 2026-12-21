@@ -381,3 +381,26 @@ class UserPlatformRequest(Base):
     platform_name = Column(String(80), nullable=False)
     description = Column(Text, nullable=True)
     created_at = Column(DateTime, default=_utcnow)
+
+
+class UserRequestComment(Base):
+    """A comment on ONE platform request: the per-request thread between the
+    submitter and the superuser(s).
+
+    Privacy by route, not by row: the comment endpoints (GET/POST
+    /api/requests/{id}/comments in api/requests_endpoints.py) admit only the
+    request's submitter and superusers, so a thread is NEVER rendered on the
+    shared feed. Deleted with the request it sits on (request_id CASCADE)
+    and with the commenting account (user_id CASCADE; purge_user_data in
+    main.py also deletes the rows explicitly, like every other user-owned
+    table). The body cap is the API's (2000 chars, the request-description
+    shape) - the column is plain Text, like UserPlatformRequest.description.
+    """
+
+    __tablename__ = 'user_request_comments'
+
+    id = Column(Integer, primary_key=True, index=True)
+    request_id = Column(Integer, ForeignKey('user_platform_requests.id', ondelete='CASCADE'), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    body = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=_utcnow)

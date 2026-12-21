@@ -93,8 +93,16 @@ docker container in production), short-lived and idle-reaped.
   /dashboard/requests page carries the per-row delete on the current user's
   own rows, and the superuser's Admin Panel renders the same feed as a
   "Platform Requests" section with the per-row delete on every row.
-  Request rows are user-owned: `purge_user_data` deletes them with the
-  account; tests: `backend/tests/test_requests.py`.
+  Each request also carries a PRIVATE comment thread between the submitter
+  and the superusers (`GET/POST /api/requests/{id}/comments`, the
+  `UserRequestComment` row): 2000-char bodies (blank 400, overlong 422, the
+  request-description shapes), oldest first, each comment carrying the
+  commenter's username; only the submitter and superusers can read or post,
+  and the thread NEVER renders on the shared feed. /dashboard/requests shows
+  it under the current user's own rows; the Admin Panel's Platform Requests
+  section shows it under every row. Request rows are user-owned:
+  `purge_user_data` deletes them (and their comments) with the account;
+  tests: `backend/tests/test_requests.py`.
 - The dashboard overview (app/dashboard/page.tsx) reworked 12-20: the three
   per-platform connector cards are ONE "Connect Eepy Host to your AI
   provider" section (a scrolling platform-logo marquee out of
@@ -894,7 +902,8 @@ docker container in production), short-lived and idle-reaped.
 │   │   └── requests_endpoints.py  # /api/requests: platform-request
 │   │                             #   submissions (POST), the read-all feed
 │   │                             #   (GET), owner-or-superuser delete
-│   │                             #   (DELETE)
+│   │                             #   (DELETE), the private per-request
+│   │                             #   comment thread (GET/POST /{id}/comments)
 │   ├── models/
 │   │   └── mcp_models.py     # MCPTemplate, UserMCPConfig, MCPUserToolKey,
 │   │                         #   MCPSidecar (durable sidecar tracking),
@@ -902,7 +911,8 @@ docker container in production), short-lived and idle-reaped.
 │   │                         #   MCPClientRegistration, MCPInboundClient +
 │   │                         #   MCPOAuthRefreshToken (inbound MCP OAuth),
 │   │                         #   UserPlatformRequest (platform-request
-│   │                         #   submissions)
+│   │                         #   submissions), UserRequestComment
+│   │                         #   (per-request comment threads)
 │   ├── utils/
 │   │   ├── crypto.py         # Fernet encrypt/decrypt (+ SECRET_KEY fallback)
 │   │   └── logging_setup.py  # shared logger config (used across backend)
@@ -1052,7 +1062,9 @@ All under `/api/mcp` (router prefix in `api/mcp_endpoints.py`):
 | `POST /superuser/users/{user_id}/premium` | Admin Panel premium flag: SET semantics on `users.is_premium` (absent body = true), 404 unknown. The merged "User Directory and Usage History" section renders a gold PREMIUM chip per row from this column; the toggle lives in the drill-down header. Role enforced server-side via `get_superuser`. | SUPERUSER |
 | `POST /api/requests` | Submit a platform-request (the `/dashboard/requests` page): `{platform_name}` (required — 400 if blank after strip, max 80) + optional `description` (max 2000) → 201 with the row. `api/requests_endpoints.py` | USER |
 | `GET /api/requests` | The full request feed, newest first, each row carrying the submitter's username (join users) — read-only transparency, no per-user scoping | USER |
-| `DELETE /api/requests/{id}` | Delete a request row (the submitter's per-row action on /dashboard/requests, or the Admin Panel "Platform Requests" cleanup); non-owner non-superuser 403 (on known AND unknown ids - the superuser-first ordering never leaks existence), 404 unknown | SUPERUSER or SUBMITTER |
+| `DELETE /api/requests/{id}` | Delete a request row (the submitter's per-row action on /dashboard/requests, or the Admin Panel "Platform Requests" cleanup); non-owner non-superuser 403 (on known AND unknown ids - the superuser-first ordering never leaks existence), 404 unknown. The row's comment thread cascades with it | SUPERUSER or SUBMITTER |
+| `POST /api/requests/{id}/comments` | Add a comment to the request's private thread: `{body}` (2000-char cap, the submit endpoint's shapes: blank 400, overlong 422) → 201 with the row. Third party 403 (known AND unknown ids), unknown 404 for privileged callers | SUBMITTER or SUPERUSER |
+| `GET /api/requests/{id}/comments` | The request's private comment thread, oldest first, each row carrying the commenter's username + created_at. Third party 403, unknown 404; deliberately NEVER part of the shared feed (the feed row shape is untouched) | SUBMITTER or SUPERUSER |
 | `GET /api/mcp/openapi.json` | Unified OpenAPI spec of ALL connected tools (Open WebUI import). Paths are `/proxy/{template_id}/{tool_name}` and `servers[0].url` is the base URL `.../api/mcp` — because Open WebUI appends spec paths to the PASTED base URL and ignores `servers[].url`, both compositions must yield the same route. A caller's ADDITIONAL template instances are published at `/proxy/{template_id}/inst/{instance_key}/{tool_name}` with the `{template}__{key}__{tool}` operation id — path segments, never query params, and only for the CALLER (a session JWT or Tool API Key presented on the fetch); an anonymous fetch keeps the primary-only document, so the public spec never publishes another user's instance labels. Served `Cache-Control: no-store` (the body is per-caller on a public route). Also served at `/api/mcp/openapi.json/openapi.json` because Open WebUI auto-appends `/openapi.json` to the pasted URL (users paste the base URL `.../api/mcp`) | public |
 
 **Tool API Keys** are stored as a SHA-256 hash plus a Fernet-encrypted
@@ -1137,9 +1149,10 @@ source of truth.
   helper, `purge_user_data(db, user)` in `main.py`, called by BOTH this route
   and `DELETE /superuser/users/{user_id}` — kill the user's live sidecars per
   config template (they hold the DECRYPTED credentials in their process env),
-  then delete `MCPTemplateRequest` / `UserPlatformRequest` / `MCPSidecar` /
-  `MCPUserToolKey` / `UserMCPConfig` / `MCPPlatformConnection` /
-  `MCPUsageEvent` / `MCPOAuthRefreshToken` rows and finally the User row
+  then delete `MCPTemplateRequest` / `UserPlatformRequest` /
+  `UserRequestComment` / `MCPSidecar` / `MCPUserToolKey` / `UserMCPConfig` /
+  `MCPPlatformConnection` / `MCPUsageEvent` / `MCPOAuthRefreshToken` rows
+  and finally the User row
   (`MCPInboundClient` rows are NOT user-owned - a client id can be shared
   by many users - and intentionally stay put). **Add any new user-owned
   table to that helper**, or one of the two delete paths will orphan it.

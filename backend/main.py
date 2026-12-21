@@ -3970,6 +3970,7 @@ def purge_user_data(db: Session, user: User) -> None:
         MCPUserToolKey,
         UserMCPConfig,
         UserPlatformRequest,
+        UserRequestComment,
     )
 
     for cfg in db.query(UserMCPConfig).filter(UserMCPConfig.owner_id == user.id).all():
@@ -3985,6 +3986,7 @@ def purge_user_data(db: Session, user: User) -> None:
     db.query(UserMCPConfig).filter(UserMCPConfig.owner_id == user.id).delete(synchronize_session=False)
     db.query(MCPPlatformConnection).filter(MCPPlatformConnection.user_id == user.id).delete(synchronize_session=False)
     db.query(UserPlatformRequest).filter(UserPlatformRequest.user_id == user.id).delete(synchronize_session=False)
+    db.query(UserRequestComment).filter(UserRequestComment.user_id == user.id).delete(synchronize_session=False)
     db.delete(user)
     db.commit()
 

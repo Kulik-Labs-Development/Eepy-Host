@@ -5,6 +5,7 @@ import { Users, Activity, ShieldAlert, RefreshCw, Loader2, Search, ChevronDown, 
 import { getApiUrl } from '@/lib/api';
 import Reveal from '@/src/components/Reveal';
 import UserUsageDrilldown, { PremiumChip, fmtNum, fmtRate, relAgo } from '@/src/components/UsageHistoryPanel';
+import RequestCommentThread from '@/src/components/RequestCommentThread';
 
 // Admin Panel (superuser). The 12-13 23:45 beat in the UI Update thread
 // MERGED the two sections that used to live here — "User Directory" and the
@@ -501,27 +502,30 @@ export default function AdminPanelPage() {
               {platformRequests.map((req) => (
                 <div
                   key={req.id}
-                  className="p-4 sm:px-6 flex items-start justify-between gap-3 group hover:bg-eepy-blush/5"
+                  className="p-4 sm:px-6 group hover:bg-eepy-blush/5"
                 >
-                  <div className="min-w-0">
-                    <div className="flex items-baseline gap-2 flex-wrap">
-                      <span className="font-pixel font-bold text-[13px] tracking-wide text-ink break-words">{req.platform_name}</span>
-                      <span className="text-[11px] text-ink-faint font-body whitespace-nowrap">
-                        {req.username} &middot; {new Date(req.created_at).toLocaleDateString()}
-                      </span>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex items-baseline gap-2 flex-wrap">
+                        <span className="font-pixel font-bold text-[13px] tracking-wide text-ink break-words">{req.platform_name}</span>
+                        <span className="text-[11px] text-ink-faint font-body whitespace-nowrap">
+                          {req.username} &middot; {new Date(req.created_at).toLocaleDateString()}
+                        </span>
+                      </div>
+                      {req.description && (
+                        <p className="text-xs text-ink-soft font-body mt-1 line-clamp-2">{req.description}</p>
+                      )}
                     </div>
-                    {req.description && (
-                      <p className="text-xs text-ink-soft font-body mt-1 line-clamp-2">{req.description}</p>
-                    )}
+                    <button
+                      onClick={() => deletePlatformRequest(req)}
+                      disabled={deletingRequestId === req.id}
+                      className="btn-icon shrink-0 text-ink-dim hover:text-eepy-ember disabled:opacity-50"
+                      title="Delete Request"
+                    >
+                      {deletingRequestId === req.id ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16} />}
+                    </button>
                   </div>
-                  <button
-                    onClick={() => deletePlatformRequest(req)}
-                    disabled={deletingRequestId === req.id}
-                    className="btn-icon shrink-0 text-ink-dim hover:text-eepy-ember disabled:opacity-50"
-                    title="Delete Request"
-                  >
-                    {deletingRequestId === req.id ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16} />}
-                  </button>
+                  <RequestCommentThread requestId={req.id} canPost />
                 </div>
               ))}
             </div>
