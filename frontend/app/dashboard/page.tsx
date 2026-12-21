@@ -40,9 +40,8 @@ const PLATFORM_ICONS: Record<string, string> = {
 
 // The Connect section's scrolling row: the platforms Eepy Host can be
 // pointed at (12-20, Max's list). Official marks in /platform-icons as
-// transparent PNGs (the single-color ones pre-rendered in the ink cream);
-// w overrides the 40px default height for the wide wordmark.
-const PLATFORMS: { name: string; icon: string; w?: number }[] = [
+// transparent PNGs (the single-color ones pre-rendered in the ink cream).
+const PLATFORMS: { name: string; icon: string }[] = [
   { name: 'Google Gemini', icon: '/platform-icons/googlegemini.png' },
   { name: 'Open WebUI', icon: '/platform-icons/open-webui.png' },
   { name: 'Anthropic', icon: '/platform-icons/anthropic.png' },
@@ -55,7 +54,7 @@ const PLATFORMS: { name: string; icon: string; w?: number }[] = [
   { name: 'Odysseus', icon: '/platform-icons/odysseus.png' },
   { name: 'Agent Zero', icon: '/platform-icons/agent-zero.png' },
   { name: 'Pi', icon: '/platform-icons/pi.png' },
-  { name: 'Paperclip', icon: '/platform-icons/paperclip.png', w: 174 },
+  { name: 'Paperclip', icon: '/platform-icons/paperclip.png' },
 ];
 
 function authHeaders(): Record<string, string> {
@@ -272,7 +271,7 @@ export default function OverviewPage() {
                     key={p.name}
                     src={p.icon}
                     alt={dup === 0 ? p.name : ''}
-                    width={p.w || 40}
+                    width={40}
                     height={40}
                   />
                 ))}
