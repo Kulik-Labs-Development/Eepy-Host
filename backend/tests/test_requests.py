@@ -103,16 +103,38 @@ def test_overlong_description_is_rejected(client):
     assert len(_feed_ids(client, token)) == before
 
 
-def test_delete_as_regular_user_is_refused(client):
-    _, user_token = _mk_user(client, "requser")
-    r = client.post("/api/requests", headers=_h(user_token), json={"platform_name": "Kopia"})
+def test_delete_other_users_request_is_refused(client):
+    """A third party (not the submitter, not a superuser) is 403 - and an
+    unknown id is 403 for them too, so the ordering never leaks whether an id
+    exists to a caller who is not privileged over it."""
+    _, submitter_token = _mk_user(client, "reqdelsub")
+    _, other_token = _mk_user(client, "reqdeloth")
+    r = client.post("/api/requests", headers=_h(submitter_token), json={"platform_name": "Kopia"})
     assert r.status_code == 201, r.text
     req_id = r.json()["id"]
 
-    r = client.delete(f"/api/requests/{req_id}", headers=_h(user_token))
+    r = client.delete(f"/api/requests/{req_id}", headers=_h(other_token))
     assert r.status_code == 403, r.text
     # The row survived the attempt.
-    assert req_id in _feed_ids(client, user_token)
+    assert req_id in _feed_ids(client, other_token)
+
+    # Unknown id to a non-owner: 403, not a revealing 404.
+    assert client.delete("/api/requests/999999", headers=_h(other_token)).status_code == 403
+
+
+def test_owner_delete_works(client):
+    """The submitter deletes their own row: 200, the row goes, the account
+    (and the rest of the feed) is untouched."""
+    _, token = _mk_user(client, "reqowner")
+    r = client.post("/api/requests", headers=_h(token), json={"platform_name": "Kopia"})
+    assert r.status_code == 201, r.text
+    req_id = r.json()["id"]
+
+    r = client.delete(f"/api/requests/{req_id}", headers=_h(token))
+    assert r.status_code == 200, r.text
+    # Gone from the feed; the submitter's account is untouched (only the row went).
+    assert req_id not in _feed_ids(client, token)
+    assert client.get("/user/profile", headers=_h(token)).status_code == 200
 
 
 def test_superuser_delete_works(client):

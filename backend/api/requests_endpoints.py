@@ -3,8 +3,9 @@
 Any signed-in user can submit a request for a platform they want natively
 supported (POST), read the full feed newest first (GET - read-only
 transparency: there is no per-user scoping, everyone sees what others have
-asked for, with the submitter's username), and superusers delete rows
-(DELETE - the Admin Panel's cleanup). Rows are user-owned: purge_user_data
+asked for, with the submitter's username), and delete their own rows
+(DELETE - the per-row action on /dashboard/requests; superusers delete any
+row from the Admin Panel's cleanup). Rows are user-owned: purge_user_data
 in main.py removes them with the account.
 """
 
@@ -123,13 +124,23 @@ def create_platform_request(
 def delete_platform_request(
     request_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_superuser),
+    current_user: User = Depends(get_current_user),
 ):
-    """Delete a request row (superuser-only, the Admin Panel's cleanup)."""
+    """Delete a request row (the submitter or a superuser).
+
+    Ordering (matching the destructive routes in this router): the
+    superuser check first, then ownership, then the 404 - so a third party
+    never learns whether an unknown id exists (403 either way) while a
+    superuser still gets the clean 404.
+    """
     row = db.query(UserPlatformRequest).filter(UserPlatformRequest.id == request_id).first()
+    is_superuser = current_user.role == UserRole.SUPERUSER
+    is_owner = row is not None and row.user_id == current_user.id
+    if not (is_superuser or is_owner):
+        raise HTTPException(status_code=403, detail="You can only delete your own requests")
     if not row:
         raise HTTPException(status_code=404, detail="Not found")
     db.delete(row)
     db.commit()
-    logger.info(f"Superuser {current_user.username} deleted platform request id={request_id}")
+    logger.info(f"User {current_user.username} deleted platform request id={request_id}")
     return {"status": "deleted", "id": request_id}

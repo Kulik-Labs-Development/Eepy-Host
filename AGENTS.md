@@ -87,11 +87,14 @@ docker container in production), short-lived and idle-reaped.
   page below the submit form is the full read-only feed (read-only
   transparency: any signed-in user sees what others have asked for).
   `GET /api/requests` lists every request newest first with the submitter's
-  username (join users), and the superuser's Admin Panel renders that same
-  feed as a "Platform Requests" section with a per-row delete
-  (`DELETE /api/requests/{id}`, superuser-only). Request rows are user-owned:
-  `purge_user_data` deletes them with the account; tests:
-  `backend/tests/test_requests.py`.
+  username (join users). Deletion is the submitter or a superuser
+  (`DELETE /api/requests/{id}`, ordering: superuser check, then ownership,
+  then 404 - so a third party is 403 on both known and unknown ids): the
+  /dashboard/requests page carries the per-row delete on the current user's
+  own rows, and the superuser's Admin Panel renders the same feed as a
+  "Platform Requests" section with the per-row delete on every row.
+  Request rows are user-owned: `purge_user_data` deletes them with the
+  account; tests: `backend/tests/test_requests.py`.
 - The dashboard overview (app/dashboard/page.tsx) reworked 12-20: the three
   per-platform connector cards are ONE "Connect Eepy Host to your AI
   provider" section (a scrolling platform-logo marquee out of
@@ -890,7 +893,8 @@ docker container in production), short-lived and idle-reaped.
 │   │   ├── signed_files.py    # signed-URL asset wrapper: mint/verify HMAC tokens (900s TTL) + the GET /api/mcp/asset/{token} route
 │   │   └── requests_endpoints.py  # /api/requests: platform-request
 │   │                             #   submissions (POST), the read-all feed
-│   │                             #   (GET), superuser-only delete (DELETE)
+│   │                             #   (GET), owner-or-superuser delete
+│   │                             #   (DELETE)
 │   ├── models/
 │   │   └── mcp_models.py     # MCPTemplate, UserMCPConfig, MCPUserToolKey,
 │   │                         #   MCPSidecar (durable sidecar tracking),
@@ -1048,7 +1052,7 @@ All under `/api/mcp` (router prefix in `api/mcp_endpoints.py`):
 | `POST /superuser/users/{user_id}/premium` | Admin Panel premium flag: SET semantics on `users.is_premium` (absent body = true), 404 unknown. The merged "User Directory and Usage History" section renders a gold PREMIUM chip per row from this column; the toggle lives in the drill-down header. Role enforced server-side via `get_superuser`. | SUPERUSER |
 | `POST /api/requests` | Submit a platform-request (the `/dashboard/requests` page): `{platform_name}` (required — 400 if blank after strip, max 80) + optional `description` (max 2000) → 201 with the row. `api/requests_endpoints.py` | USER |
 | `GET /api/requests` | The full request feed, newest first, each row carrying the submitter's username (join users) — read-only transparency, no per-user scoping | USER |
-| `DELETE /api/requests/{id}` | Delete a request row (the Admin Panel "Platform Requests" section's per-row cleanup); 404 unknown | SUPERUSER |
+| `DELETE /api/requests/{id}` | Delete a request row (the submitter's per-row action on /dashboard/requests, or the Admin Panel "Platform Requests" cleanup); non-owner non-superuser 403 (on known AND unknown ids - the superuser-first ordering never leaks existence), 404 unknown | SUPERUSER or SUBMITTER |
 | `GET /api/mcp/openapi.json` | Unified OpenAPI spec of ALL connected tools (Open WebUI import). Paths are `/proxy/{template_id}/{tool_name}` and `servers[0].url` is the base URL `.../api/mcp` — because Open WebUI appends spec paths to the PASTED base URL and ignores `servers[].url`, both compositions must yield the same route. A caller's ADDITIONAL template instances are published at `/proxy/{template_id}/inst/{instance_key}/{tool_name}` with the `{template}__{key}__{tool}` operation id — path segments, never query params, and only for the CALLER (a session JWT or Tool API Key presented on the fetch); an anonymous fetch keeps the primary-only document, so the public spec never publishes another user's instance labels. Served `Cache-Control: no-store` (the body is per-caller on a public route). Also served at `/api/mcp/openapi.json/openapi.json` because Open WebUI auto-appends `/openapi.json` to the pasted URL (users paste the base URL `.../api/mcp`) | public |
 
 **Tool API Keys** are stored as a SHA-256 hash plus a Fernet-encrypted
