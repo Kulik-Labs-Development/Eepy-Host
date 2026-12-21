@@ -834,19 +834,77 @@ class PlatformConnectionOut(BaseModel):
     updated_at: datetime | None
 
 
+# Key-name aliases for the one-time backfill seed below (the built-in
+# platforms, matched case-insensitively against the user's existing
+# tool-key names; no match = custom).
+_PLATFORM_SEED_ALIASES = (
+    ("open-webui", ("open webui",)),
+    ("gemini", ("gemini",)),
+    ("opencode", ("opencode",)),
+    ("claude-desktop", ("claude",)),
+    ("cursor", ("cursor",)),
+)
+
+
+def _seed_platforms_from_tool_keys(db: Session, user: User) -> None:
+    """One-time backfill (12-20): account for the user's existing active
+    tool keys in their Active Connections list, for accounts that predate
+    the setup wizard.
+
+    Idempotent by construction: it only runs while the user's platform
+    list is empty, and each run creates one row per active key (name
+    alias match on the built-in platforms, no match = custom). Deleting
+    every card re-seeds from the keys - accepted v1 behavior. The keys
+    themselves are never touched.
+    """
+    keys = (
+        db.query(MCPUserToolKey)
+        .filter(MCPUserToolKey.owner_id == user.id, MCPUserToolKey.is_active == True)  # noqa: E712
+        .order_by(MCPUserToolKey.id)
+        .all()
+    )
+    for key in keys:
+        lowered = (key.name or "").lower()
+        platform = "custom"
+        for platform_key, aliases in _PLATFORM_SEED_ALIASES:
+            if any(alias in lowered for alias in aliases):
+                platform = platform_key
+                break
+        db.add(MCPPlatformConnection(
+            user_id=user.id,
+            platform=platform,
+            display_name=(key.name or "").strip() or PLATFORM_LABELS[platform],
+        ))
+    if keys:
+        db.commit()
+
+
 @router.get("/platforms", response_model=list[PlatformConnectionOut])
 def list_platform_connections(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """List the user's connected AI platforms (the Overview's Active
-    Connections cards), newest first. One row per completed wizard run."""
+    Connections cards), newest first. One row per completed wizard run.
+
+    Backfill (12-20): on a call that finds the list still empty, the
+    user's existing active tool keys are seeded in (one-time per
+    account; the keys themselves are never touched).
+    """
     rows = (
         db.query(MCPPlatformConnection)
         .filter(MCPPlatformConnection.user_id == current_user.id)
         .order_by(MCPPlatformConnection.created_at.desc(), MCPPlatformConnection.id.desc())
         .all()
     )
+    if not rows:
+        _seed_platforms_from_tool_keys(db, current_user)
+        rows = (
+            db.query(MCPPlatformConnection)
+            .filter(MCPPlatformConnection.user_id == current_user.id)
+            .order_by(MCPPlatformConnection.created_at.desc(), MCPPlatformConnection.id.desc())
+            .all()
+        )
     return rows
 
 
