@@ -1060,6 +1060,7 @@ All under `/api/mcp` (router prefix in `api/mcp_endpoints.py`):
 | `GET /superuser/usage/users` | Admin Panel usage table: ONE row per user with LIFETIME aggregates (`calls`, `responses`, `errors`, `error_rate`, `last_used`) read at request time off the `mcp_usage_events` rows; every user is listed (no rows = zeros + `last_used: null`). `admin_usage_overview` in `api/mcp_endpoints.py` | SUPERUSER |
 | `GET /superuser/usage/users/{user_id}` | Admin Panel drill-down for ONE user (404 unknown): lifetime totals + first/last used, per-template breakdown, per-tool top list (`ADMIN_USAGE_TOP_TOOLS`), and the zero-filled `ADMIN_USAGE_WINDOW_DAYS` (90-day) daily calls series. `admin_usage_user_detail` in `api/mcp_endpoints.py` | SUPERUSER |
 | `POST /superuser/users/{user_id}/premium` | Admin Panel premium flag: SET semantics on `users.is_premium` (absent body = true), 404 unknown. The merged "User Directory and Usage History" section renders a gold PREMIUM chip per row from this column; the toggle lives in the drill-down header. Role enforced server-side via `get_superuser`. | SUPERUSER |
+| `DELETE /superuser/users/{user_id}` | Admin user delete (full purge): the shared `purge_user_data` teardown (live sidecars first, then platform requests + request comments, template requests, sidecar tracking, tool keys, MCP configs, platform connections, metering rows, OAuth refresh tokens), then the account row. Self-delete 400, unknown 404. The Admin Panel user table's per-row delete (the confirm dialog names the user) is the most destructive action on the surface | SUPERUSER |
 | `POST /api/requests` | Submit a platform-request (the `/dashboard/requests` page): `{platform_name}` (required — 400 if blank after strip, max 80) + optional `description` (max 2000) → 201 with the row. `api/requests_endpoints.py` | USER |
 | `GET /api/requests` | The full request feed, newest first, each row carrying the submitter's username (join users) — read-only transparency, no per-user scoping | USER |
 | `DELETE /api/requests/{id}` | Delete a request row (the submitter's per-row action on /dashboard/requests, or the Admin Panel "Platform Requests" cleanup); non-owner non-superuser 403 (on known AND unknown ids - the superuser-first ordering never leaks existence), 404 unknown. The row's comment thread cascades with it | SUPERUSER or SUBMITTER |
@@ -1374,7 +1375,11 @@ errors, error rate, last-used), and the username is the click target that
 opens the drill-down (totals, per-template, top tools, 90-day chart) inside
 the same section. The premium flag is `users.is_premium` (boolean, default
 false, idempotent column roll-forward) with a superuser-only toggle; the
-visible form is a gold PREMIUM chip in the library-card ribbon language.
+visible form is a gold PREMIUM chip in the library-card badge language.
+Every directory row's Actions cell carries the account delete
+(`DELETE /superuser/users/{user_id}` - the shared `purge_user_data`
+teardown, the most destructive action on the surface: the confirm dialog
+names the user).
 
 ## Metering (exact per-call usage rows)
 
