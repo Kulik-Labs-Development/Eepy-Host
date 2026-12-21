@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from 'react';
-import { Users, Activity, ShieldAlert, RefreshCw, Loader2, Search, ChevronDown, Trash2 } from 'lucide-react';
+import { Users, Activity, ShieldAlert, RefreshCw, Loader2, Search, ChevronDown, Trash2, Lightbulb } from 'lucide-react';
 import { getApiUrl } from '@/lib/api';
 import Reveal from '@/src/components/Reveal';
 import UserUsageDrilldown, { PremiumChip, fmtNum, fmtRate, relAgo } from '@/src/components/UsageHistoryPanel';
@@ -55,6 +55,16 @@ interface DirectoryRow extends PlatformUser {
   usage: UsageRow | null;
 }
 
+// One row of the platform-request feed (GET /api/requests - every row,
+// newest first, with the submitter's username from the backend's users join).
+interface PlatformRequest {
+  id: number;
+  platform_name: string;
+  description: string | null;
+  created_at: string;
+  username: string;
+}
+
 export default function AdminPanelPage() {
   const [users, setUsers] = useState<DirectoryRow[]>([]);
   const [filteredUsers, setFilteredUsers] = useState<DirectoryRow[]>([]);
@@ -65,6 +75,11 @@ export default function AdminPanelPage() {
   const [deletingUserId, setDeletingUserId] = useState<number | null>(null);
   // The usage drill-down's open user (null = the directory list is showing).
   const [selectedUserId, setSelectedUserId] = useState<number | null>(null);
+  // The platform-request feed (GET /api/requests, newest first) + the row its
+  // delete action is working on (null = nothing in flight).
+  const [platformRequests, setPlatformRequests] = useState<PlatformRequest[]>([]);
+  const [requestError, setRequestError] = useState<string | null>(null);
+  const [deletingRequestId, setDeletingRequestId] = useState<number | null>(null);
 
   async function fetchUsers() {
     setIsLoading(true);
@@ -109,8 +124,47 @@ export default function AdminPanelPage() {
     }
   }
 
+  async function fetchPlatformRequests() {
+    setRequestError(null);
+    try {
+      const apiUrl = getApiUrl();
+      const res = await fetch(`${apiUrl}/api/requests`, {
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('eepy_token')}`,
+        },
+        cache: 'no-store',
+      });
+      if (!res.ok) throw new Error(`Failed to load platform requests: ${res.statusText}`);
+      setPlatformRequests((await res.json()) as PlatformRequest[]);
+    } catch (err: any) {
+      setRequestError(err.message);
+    }
+  }
+
+  async function deletePlatformRequest(req: PlatformRequest) {
+    if (!confirm(`Delete the request for ${req.platform_name}? This action cannot be undone.`)) return;
+
+    setDeletingRequestId(req.id);
+    try {
+      const apiUrl = getApiUrl();
+      const res = await fetch(`${apiUrl}/api/requests/${req.id}`, {
+        method: 'DELETE',
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('eepy_token')}`,
+        },
+      });
+      if (!res.ok) throw new Error(`Failed to delete request: ${res.statusText}`);
+      setPlatformRequests(prev => prev.filter(r => r.id !== req.id));
+    } catch (err: any) {
+      alert(`Error deleting request: ${err.message}`);
+    } finally {
+      setDeletingRequestId(null);
+    }
+  }
+
   useEffect(() => {
     fetchUsers();
+    fetchPlatformRequests();
   }, []);
 
   useEffect(() => {
@@ -252,7 +306,7 @@ export default function AdminPanelPage() {
         </div>
         <div className="flex items-center gap-3 shrink-0 self-start sm:self-auto">
           <button
-            onClick={fetchUsers}
+            onClick={() => { fetchUsers(); fetchPlatformRequests(); }}
             disabled={isLoading}
             className="btn-icon"
             title="Refresh User List"
@@ -421,6 +475,58 @@ export default function AdminPanelPage() {
             />
           </Reveal>
         )}
+      </section>
+
+      {/* Platform Requests: the same feed every user sees at /dashboard/requests,
+          with the per-row delete (the superuser-only route) for cleanup. */}
+      <section aria-label="Platform Requests" className="space-y-4">
+        <div className="panel overflow-hidden">
+          <div className="p-4 sm:p-6 border-b-2 border-night-line bg-night-deep/40">
+            <h3 className="font-pixel font-bold text-lg flex items-center gap-2 text-ink">
+              <Lightbulb size={20} className="text-eepy-amber" /> Platform Requests
+            </h3>
+            <p className="text-ink-dim font-body text-xs mt-1">
+              Platforms users have asked for, newest first.
+            </p>
+          </div>
+          {requestError ? (
+            <div className="p-12 text-center space-y-4">
+              <p className="text-eepy-ember font-body text-sm">{requestError}</p>
+              <button onClick={fetchPlatformRequests} className="btn btn-ghost px-4 py-2 text-xs">Try Again</button>
+            </div>
+          ) : platformRequests.length === 0 ? (
+            <div className="p-8 text-center text-ink-dim font-body text-sm italic">No platform requests yet.</div>
+          ) : (
+            <div className="divide-y divide-night-line">
+              {platformRequests.map((req) => (
+                <div
+                  key={req.id}
+                  className="p-4 sm:px-6 flex items-start justify-between gap-3 group hover:bg-eepy-blush/5"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-baseline gap-2 flex-wrap">
+                      <span className="font-pixel font-bold text-[13px] tracking-wide text-ink break-words">{req.platform_name}</span>
+                      <span className="text-[11px] text-ink-faint font-body whitespace-nowrap">
+                        {req.username} &middot; {new Date(req.created_at).toLocaleDateString()}
+                      </span>
+                    </div>
+                    {req.description && (
+                      <p className="text-xs text-ink-soft font-body mt-1 line-clamp-2">{req.description}</p>
+                    )}
+                  </div>
+                  <button
+                    onClick={() => deletePlatformRequest(req)}
+                    disabled={deletingRequestId === req.id}
+                    className="btn-icon shrink-0 text-ink-dim hover:text-eepy-ember disabled:opacity-50"
+                    title="Delete Request"
+                  >
+                    {deletingRequestId === req.id ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16} />}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </section>
     </div>
   );

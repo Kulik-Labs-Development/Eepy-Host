@@ -80,6 +80,18 @@ docker container in production), short-lived and idle-reaped.
   directory plus a per-user historical usage view: LIFETIME aggregates off
   the metering rows, a per-template/per-tool breakdown, and a 90-day daily
   chart; see "Metering" and "MCP API Surface" below).
+- Platform Requests (sidebar link + `/dashboard/requests`, visible to all
+  tiers): a signed-in user submits a request for a platform they want
+  natively supported (`POST /api/requests`, `api/requests_endpoints.py` —
+  the `UserPlatformRequest` row: platform name + optional description); the
+  page below the submit form is the full read-only feed (read-only
+  transparency: any signed-in user sees what others have asked for).
+  `GET /api/requests` lists every request newest first with the submitter's
+  username (join users), and the superuser's Admin Panel renders that same
+  feed as a "Platform Requests" section with a per-row delete
+  (`DELETE /api/requests/{id}`, superuser-only). Request rows are user-owned:
+  `purge_user_data` deletes them with the account; tests:
+  `backend/tests/test_requests.py`.
 - The dashboard overview (app/dashboard/page.tsx) reworked 12-20: the three
   per-platform connector cards are ONE "Connect Eepy Host to your AI
   provider" section (a scrolling platform-logo marquee out of
@@ -875,13 +887,18 @@ docker container in production), short-lived and idle-reaped.
  │   │   ├── mcp_bridge.py     # modular sidecar bridge: spawn/reuse per-user
  │   │                         #   MCP sidecars (subprocess or docker), speak
  │   │                         #   MCP (tools/list, tools/call), idle reaper
-│   │   └── signed_files.py    # signed-URL asset wrapper: mint/verify HMAC tokens (900s TTL) + the GET /api/mcp/asset/{token} route
+│   │   ├── signed_files.py    # signed-URL asset wrapper: mint/verify HMAC tokens (900s TTL) + the GET /api/mcp/asset/{token} route
+│   │   └── requests_endpoints.py  # /api/requests: platform-request
+│   │                             #   submissions (POST), the read-all feed
+│   │                             #   (GET), superuser-only delete (DELETE)
 │   ├── models/
 │   │   └── mcp_models.py     # MCPTemplate, UserMCPConfig, MCPUserToolKey,
 │   │                         #   MCPSidecar (durable sidecar tracking),
 │   │                         #   MCPTemplateRequest, MCPUsageEvent (metering),
 │   │                         #   MCPClientRegistration, MCPInboundClient +
-│   │                         #   MCPOAuthRefreshToken (inbound MCP OAuth)
+│   │                         #   MCPOAuthRefreshToken (inbound MCP OAuth),
+│   │                         #   UserPlatformRequest (platform-request
+│   │                         #   submissions)
 │   ├── utils/
 │   │   ├── crypto.py         # Fernet encrypt/decrypt (+ SECRET_KEY fallback)
 │   │   └── logging_setup.py  # shared logger config (used across backend)
@@ -891,7 +908,10 @@ docker container in production), short-lived and idle-reaped.
 │   ├── requirements.txt
 │   └── Dockerfile            # backend image (built by CI)
 ├── frontend/
-│   ├── app/                  # App Router pages: /auth, /dashboard/*
+│   ├── app/                  # App Router pages: /auth, /dashboard/* (the
+│   │                         #   dashboard sidebar in app/dashboard/layout.tsx
+│   │                         #   links /dashboard/requests — the
+│   │                         #   platform-request feed, visible to all users)
 │   ├── public/app-icons/     # per-integration app icons (PNG, alpha) shown on
 │   │                         #   the library cards + template info pages;
 │   │                         #   template id -> file map in lib/mcp.ts
@@ -1026,6 +1046,9 @@ All under `/api/mcp` (router prefix in `api/mcp_endpoints.py`):
 | `GET /superuser/usage/users` | Admin Panel usage table: ONE row per user with LIFETIME aggregates (`calls`, `responses`, `errors`, `error_rate`, `last_used`) read at request time off the `mcp_usage_events` rows; every user is listed (no rows = zeros + `last_used: null`). `admin_usage_overview` in `api/mcp_endpoints.py` | SUPERUSER |
 | `GET /superuser/usage/users/{user_id}` | Admin Panel drill-down for ONE user (404 unknown): lifetime totals + first/last used, per-template breakdown, per-tool top list (`ADMIN_USAGE_TOP_TOOLS`), and the zero-filled `ADMIN_USAGE_WINDOW_DAYS` (90-day) daily calls series. `admin_usage_user_detail` in `api/mcp_endpoints.py` | SUPERUSER |
 | `POST /superuser/users/{user_id}/premium` | Admin Panel premium flag: SET semantics on `users.is_premium` (absent body = true), 404 unknown. The merged "User Directory and Usage History" section renders a gold PREMIUM chip per row from this column; the toggle lives in the drill-down header. Role enforced server-side via `get_superuser`. | SUPERUSER |
+| `POST /api/requests` | Submit a platform-request (the `/dashboard/requests` page): `{platform_name}` (required — 400 if blank after strip, max 80) + optional `description` (max 2000) → 201 with the row. `api/requests_endpoints.py` | USER |
+| `GET /api/requests` | The full request feed, newest first, each row carrying the submitter's username (join users) — read-only transparency, no per-user scoping | USER |
+| `DELETE /api/requests/{id}` | Delete a request row (the Admin Panel "Platform Requests" section's per-row cleanup); 404 unknown | SUPERUSER |
 | `GET /api/mcp/openapi.json` | Unified OpenAPI spec of ALL connected tools (Open WebUI import). Paths are `/proxy/{template_id}/{tool_name}` and `servers[0].url` is the base URL `.../api/mcp` — because Open WebUI appends spec paths to the PASTED base URL and ignores `servers[].url`, both compositions must yield the same route. A caller's ADDITIONAL template instances are published at `/proxy/{template_id}/inst/{instance_key}/{tool_name}` with the `{template}__{key}__{tool}` operation id — path segments, never query params, and only for the CALLER (a session JWT or Tool API Key presented on the fetch); an anonymous fetch keeps the primary-only document, so the public spec never publishes another user's instance labels. Served `Cache-Control: no-store` (the body is per-caller on a public route). Also served at `/api/mcp/openapi.json/openapi.json` because Open WebUI auto-appends `/openapi.json` to the pasted URL (users paste the base URL `.../api/mcp`) | public |
 
 **Tool API Keys** are stored as a SHA-256 hash plus a Fernet-encrypted
@@ -1110,8 +1133,9 @@ source of truth.
   helper, `purge_user_data(db, user)` in `main.py`, called by BOTH this route
   and `DELETE /superuser/users/{user_id}` — kill the user's live sidecars per
   config template (they hold the DECRYPTED credentials in their process env),
-  then delete `MCPTemplateRequest` / `MCPSidecar` / `MCPUserToolKey` /
-  `UserMCPConfig` / `MCPOAuthRefreshToken` rows and finally the User row
+  then delete `MCPTemplateRequest` / `UserPlatformRequest` / `MCPSidecar` /
+  `MCPUserToolKey` / `UserMCPConfig` / `MCPPlatformConnection` /
+  `MCPUsageEvent` / `MCPOAuthRefreshToken` rows and finally the User row
   (`MCPInboundClient` rows are NOT user-owned - a client id can be shared
   by many users - and intentionally stay put). **Add any new user-owned
   table to that helper**, or one of the two delete paths will orphan it.
