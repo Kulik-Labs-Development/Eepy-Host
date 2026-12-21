@@ -239,7 +239,7 @@ export default function AdminPanelPage() {
   // The inline stats: the same numbers the (now removed) usage table showed.
   const statCell = (value: string, tint: string) => (
     <td className="px-4 py-4 text-right">
-      <span className={`font-console text-[15px] ${tint}`}>{value}</span>
+      <span className={`font-body text-[15px] ${tint}`}>{value}</span>
     </td>
   );
 
@@ -350,7 +350,7 @@ export default function AdminPanelPage() {
                         {statCell(fmtNum(user.usage?.errors ?? 0), (user.usage?.errors ?? 0) > 0 ? 'text-eepy-ember' : 'text-ink-dim')}
                         {statCell(fmtRate(user.usage?.error_rate ?? null), 'text-eepy-amber')}
                         <td className="px-4 py-4 text-right whitespace-nowrap">
-                          <span className="font-console text-[13px] text-ink-dim">{relAgo(user.usage?.last_used ?? null)}</span>
+                          <span className="font-body text-[13px] text-ink-dim">{relAgo(user.usage?.last_used ?? null)}</span>
                         </td>
                         <td className="px-4 py-4 text-center">{deleteButton(user, 'inline-block')}</td>
                       </tr>
@@ -383,7 +383,7 @@ export default function AdminPanelPage() {
                         {deleteButton(user, 'shrink-0')}
                       </div>
                       <div className="text-xs text-ink-faint break-all min-w-0">{user.email}</div>
-                      <div className="grid grid-cols-2 gap-x-3 gap-y-1 font-console text-[13px]">
+                      <div className="grid grid-cols-2 gap-x-3 gap-y-1 font-body text-[13px]">
                         <span className="text-eepy-sage">{fmtNum(user.usage?.calls ?? 0)} calls</span>
                         <span className="text-ink-faint">{fmtNum(user.usage?.responses ?? 0)} resp</span>
                         <span className={(user.usage?.errors ?? 0) > 0 ? 'text-eepy-ember' : 'text-ink-dim'}>

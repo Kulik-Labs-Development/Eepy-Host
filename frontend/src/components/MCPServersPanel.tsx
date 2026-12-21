@@ -223,7 +223,7 @@ export default function MCPServersPanel({ mode }: Props) {
               </div>
             )}
             {category && (
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 mb-3 font-console text-[13px] text-ink-dim">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 mb-3 font-body text-[13px] text-ink-dim">
                 <span>
                   Showing {visibleTemplates.length} of {filteredTemplates.length} in {category}
                 </span>

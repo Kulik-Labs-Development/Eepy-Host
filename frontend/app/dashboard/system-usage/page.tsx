@@ -278,16 +278,16 @@ export default function SystemUsagePage() {
               <td className="px-4 py-3 text-ink-soft font-body text-sm">{row.owner ?? '—'}</td>
             )}
             <td className="px-4 py-3 text-ink-soft font-body text-sm">{row.template ?? '—'}</td>
-            <td className="px-4 py-3 text-right font-console text-[14px] text-ink-soft whitespace-nowrap">
+            <td className="px-4 py-3 text-right font-body text-[14px] text-ink-soft whitespace-nowrap">
               {fmtExpires(row.expires_at)}
             </td>
           </>
         )}
         <td className="px-4 py-3">{statePill(row)}</td>
-        <td className="px-4 py-3 text-right font-console text-[15px] text-eepy-sage">
+        <td className="px-4 py-3 text-right font-body text-[15px] text-eepy-sage">
           {row.cpu_percent === null ? '—' : `${row.cpu_percent.toFixed(1)}%`}
         </td>
-        <td className="px-4 py-3 text-right font-console text-[14px] text-ink-soft whitespace-nowrap">
+        <td className="px-4 py-3 text-right font-body text-[14px] text-ink-soft whitespace-nowrap">
           {row.ram ? (
             <>
               {fmtBytes(row.ram.working_set_bytes)}
@@ -299,13 +299,13 @@ export default function SystemUsagePage() {
             '—'
           )}
         </td>
-        <td className="px-4 py-3 text-right font-console text-[14px] text-ink-soft whitespace-nowrap">
+        <td className="px-4 py-3 text-right font-body text-[14px] text-ink-soft whitespace-nowrap">
           {fmtRate(r.rx)}
         </td>
-        <td className="px-4 py-3 text-right font-console text-[14px] text-ink-soft whitespace-nowrap">
+        <td className="px-4 py-3 text-right font-body text-[14px] text-ink-soft whitespace-nowrap">
           {fmtRate(r.tx)}
         </td>
-        <td className="px-4 py-3 text-right font-console text-[14px] text-ink-faint whitespace-nowrap">
+        <td className="px-4 py-3 text-right font-body text-[14px] text-ink-faint whitespace-nowrap">
           {fmtUptime(row.created)}
         </td>
       </tr>
@@ -399,7 +399,7 @@ export default function SystemUsagePage() {
               {prompt.envs.map((e) => (
                 <li
                   key={String(e.id)}
-                  className="card px-3 py-2 font-console text-[14px] text-ink-soft"
+                  className="card px-3 py-2 font-body text-[14px] text-ink-soft"
                 >
                   {e.name || `environment ${e.id}`}
                   <span className="text-ink-faint"> (id {e.id})</span>
