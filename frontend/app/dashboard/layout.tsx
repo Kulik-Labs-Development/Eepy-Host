@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { usePathname, useRouter } from 'next/navigation';
 import { authUrlFor, currentPathWithQuery, hasStoredSession } from '@/lib/auth-redirect';
-import { LogOut, LayoutDashboard, Server, Library, UserCircle, Settings, Building2, Terminal, Activity, Menu, X } from 'lucide-react';
+import { LogOut, LayoutDashboard, Server, Library, UserCircle, Settings, Building2, Terminal, Activity, Menu, X, Lightbulb } from 'lucide-react';
 import AnimatedLink from '@/src/components/AnimatedLink';
 import ZzzLogo from '@/src/components/ZzzLogo';
 
@@ -76,6 +76,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     { icon: <LayoutDashboard size={18} />, label: 'Overview', path: '/dashboard' },
     { icon: <Library size={18} />, label: 'MCP Library', path: '/dashboard/servers/library' },
     { icon: <Server size={18} />, label: 'My MCP Servers', path: '/dashboard/servers' },
+    { icon: <Lightbulb size={18} />, label: 'Requests', path: '/dashboard/requests' },
     { icon: <UserCircle size={18} />, label: 'Account', path: '/dashboard/account' },
   ];
 

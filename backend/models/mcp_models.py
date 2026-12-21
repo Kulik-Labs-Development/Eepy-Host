@@ -361,3 +361,21 @@ class MCPOAuthRefreshToken(Base):
     created_at = Column(DateTime, default=_utcnow)
     expires_at = Column(DateTime, nullable=False)
     revoked = Column(Boolean, default=False, nullable=False)
+
+
+class UserPlatformRequest(Base):
+    """A user's request for a platform they want natively supported.
+
+    Open to every account tier (the submit route is a plain USER route); the
+    feed is read-only transparency (any signed-in user sees what others have
+    asked for) and deletion is superuser-only (the Admin Panel's cleanup).
+    Deleted with the owning account (purge_user_data in main.py).
+    """
+
+    __tablename__ = 'user_platform_requests'
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete="CASCADE"), nullable=False, index=True)
+    platform_name = Column(String(80), nullable=False)
+    description = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=_utcnow)

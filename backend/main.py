@@ -3738,6 +3738,7 @@ except Exception as e:
 # Uvicorn runs this module top-level.
 from api import mcp_bridge, mcp_oauth_inbound, mcp_stream  # noqa: E402  (mcp_stream: native MCP endpoint /api/mcp/mcp)
 from api.mcp_endpoints import router as mcp_router  # noqa: E402
+from api.requests_endpoints import router as requests_router  # noqa: E402  (/api/requests: platform-request feed)
 
 app = FastAPI(title="Eepy Host API")
 
@@ -3834,6 +3835,9 @@ def mcp_oauth_as_metadata():
 # among the /api/mcp/ routers: its two-segment catch-all alias (bound last
 # inside the module) must not shadow the static routes above.
 app.include_router(mcp_router)
+
+# Platform-request feed (/api/requests): its own prefix, no shadowing concerns.
+app.include_router(requests_router)
 
 # Native MCP endpoint (AI Platform connector): an ASGI middleware intercepts
 # /api/mcp/mcp BEFORE routing (the MCP streamable-HTTP manager is not a
@@ -3945,8 +3949,9 @@ def purge_user_data(db: Session, user: User) -> None:
          credentials in its process env, so it must not outlive the account
          (same standard as the per-config delete route in
          api/mcp_endpoints.py). Killed per the user's own config templates.
-      2. Then the durable rows (template requests, sidecar tracking, tool
-         keys, MCP configs) and finally the User row, in one commit.
+      2. Then the durable rows (template requests, platform requests,
+         sidecar tracking, tool keys, MCP configs) and finally the User
+         row, in one commit.
 
     Avatar: there is nothing to unlink. POST /user/avatar stores the picture as
     a base64 data-URI in the `users.profile_picture` column — a column ON the
@@ -3964,6 +3969,7 @@ def purge_user_data(db: Session, user: User) -> None:
         MCPUsageEvent,
         MCPUserToolKey,
         UserMCPConfig,
+        UserPlatformRequest,
     )
 
     for cfg in db.query(UserMCPConfig).filter(UserMCPConfig.owner_id == user.id).all():
@@ -3978,6 +3984,7 @@ def purge_user_data(db: Session, user: User) -> None:
     db.query(MCPUserToolKey).filter(MCPUserToolKey.owner_id == user.id).delete(synchronize_session=False)
     db.query(UserMCPConfig).filter(UserMCPConfig.owner_id == user.id).delete(synchronize_session=False)
     db.query(MCPPlatformConnection).filter(MCPPlatformConnection.user_id == user.id).delete(synchronize_session=False)
+    db.query(UserPlatformRequest).filter(UserPlatformRequest.user_id == user.id).delete(synchronize_session=False)
     db.delete(user)
     db.commit()
 
