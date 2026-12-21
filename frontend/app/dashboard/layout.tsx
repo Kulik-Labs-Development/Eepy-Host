@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { usePathname, useRouter } from 'next/navigation';
 import { authUrlFor, currentPathWithQuery, hasStoredSession } from '@/lib/auth-redirect';
@@ -20,6 +20,19 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   // Close the mobile drawer whenever the route changes.
   useEffect(() => {
     setMobileNavOpen(false);
+  }, [pathname]);
+
+  // The shell below is pinned to the viewport (h-screen), so <main> is the
+  // only scroll container on a dashboard page. <main> persists across
+  // client navigations, and the browser never resets a scroll container's
+  // offset when its children swap - without this, a deep scroll on one page
+  // would land the next page mid-scroll (the view-transition enter snapshot
+  // would capture the mid-scroll state, reading as a broken refresh).
+  // Layout effect: runs before paint, so every route - and the transition
+  // snapshot taken off it - starts at the top.
+  const mainRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (mainRef.current) mainRef.current.scrollTop = 0;
   }, [pathname]);
 
   // Prevent background scroll while the drawer is open.
@@ -146,7 +159,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   );
 
   return (
-    <div className="min-h-screen flex overflow-hidden">
+    // Viewport-pinned shell: h-screen (NOT min-h-screen) keeps the row at
+    // exactly the viewport height so <main> scrolls internally. min-h-screen
+    // let long pages (the library) stretch the row to full content height,
+    // the WINDOW then scrolled, and the sidebar - a flex child stretched to
+    // content height with its items only at the top - scrolled away, leaving
+    // a blank column and an unreachable nav mid-page.
+    <div className="h-screen flex overflow-hidden">
       {/* Sidebar - desktop only */}
       <aside className="hidden md:block w-64 bg-night-surface border-r-2 border-night-border flex flex-col p-4 space-y-6 shrink-0">
         {logo}
@@ -195,8 +214,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         </div>
       )}
 
-      {/* Main Content Wrapper — the global starry backdrop shows through */}
-      <main className="flex-1 overflow-y-auto relative min-w-0">
+      {/* Main Content Wrapper — the global starry backdrop shows through.
+          The page's scroll container (the shell is viewport-pinned above). */}
+      <main ref={mainRef} className="flex-1 overflow-y-auto relative min-w-0">
         <div className="p-4 sm:p-6 md:p-8 pt-20 md:pt-8">
           {children}
         </div>
