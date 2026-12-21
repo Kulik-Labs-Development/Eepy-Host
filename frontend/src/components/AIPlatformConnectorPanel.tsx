@@ -25,10 +25,21 @@ import {
 import { getApiUrl } from '@/lib/api';
 import { useModalPhase } from '@/src/components/Reveal';
 import { Skel } from '@/src/components/Skeleton';
+import type { McpClientKey } from '@/src/components/AIPlatformWizard';
 
 interface Props {
   onClose: () => void;
+  // Set when opened from the setup wizard for a specific MCP client: the
+  // header names the client and the save-as-platform step records it.
+  platformKey?: McpClientKey;
+  onSaved?: () => void;
 }
+
+const CLIENT_NAMES: Record<McpClientKey, string> = {
+  opencode: 'Opencode',
+  'claude-desktop': 'Claude Desktop',
+  cursor: 'Cursor',
+};
 
 interface ToolKey {
   id: number;
@@ -47,7 +58,7 @@ function authHeaders(): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-export default function AIPlatformConnectorPanel({ onClose }: Props) {
+export default function AIPlatformConnectorPanel({ onClose, platformKey, onSaved }: Props) {
   const [keys, setKeys] = useState<ToolKey[]>([]);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
@@ -60,6 +71,8 @@ export default function AIPlatformConnectorPanel({ onClose }: Props) {
   const [revealBusy, setRevealBusy] = useState(false);
   const [revealError, setRevealError] = useState('');
   const [revealedKey, setRevealedKey] = useState<string | null>(null);
+  const [savingPlatform, setSavingPlatform] = useState(false);
+  const [platformSaved, setPlatformSaved] = useState(false);
 
   // Modal view enter/exit (300ms in / 240ms out, ANIMATION standard).
   const { phase, handleClose } = useModalPhase();
@@ -169,6 +182,31 @@ export default function AIPlatformConnectorPanel({ onClose }: Props) {
       .catch(() => {});
   };
 
+  // The wizard's terminal: record the client in the user's connected
+  // platforms (the Overview's active connections). No credentials - a record.
+  const savePlatform = async () => {
+    if (!platformKey) return;
+    setSavingPlatform(true);
+    setError('');
+    try {
+      const res = await fetch(`${getApiUrl()}/api/mcp/platforms`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ platform: platformKey }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.detail || `Backend returned ${res.status}`);
+      }
+      setPlatformSaved(true);
+      onSaved?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingPlatform(false);
+    }
+  };
+
   // The just-created key (plaintext, shown once) is embedded straight into the
   // snippets below; otherwise they carry a placeholder to replace.
   const newestKey = keys.find((k) => k.key);
@@ -227,7 +265,7 @@ export default function AIPlatformConnectorPanel({ onClose }: Props) {
         <header className="flex items-center justify-between mb-5 pb-4 border-b-2 border-night-line gap-3">
           <div>
             <h2 className="font-pixel font-bold text-base sm:text-lg flex items-center gap-2 text-ink">
-              <Bot className="text-eepy-sage" size={18} /> Connect an AI Platform (MCP)
+              <Bot className="text-eepy-sage" size={18} /> {platformKey ? `Connect ${CLIENT_NAMES[platformKey]} to Eepy` : 'Connect an AI Platform (MCP)'}
             </h2>
             <p className="text-xs text-ink-dim mt-1.5 font-body">
               Native Model Context Protocol - opencode, Claude Desktop, Cursor and more.
@@ -441,6 +479,34 @@ export default function AIPlatformConnectorPanel({ onClose }: Props) {
           headers work the same way: point them at the endpoint and send{' '}
           <code className="font-console text-eepy-lilac">Authorization: Bearer eekey_…</code>.
         </p>
+
+        {platformKey && (
+          <Step title={`Save ${CLIENT_NAMES[platformKey]} as a connected platform`} step="4">
+            <p className="text-xs text-ink-faint mb-3 leading-relaxed font-body">
+              Once the config is saved in your client, save the platform here so it shows under your active
+              connections - you can rename or remove it any time.
+            </p>
+            <button
+              onClick={savePlatform}
+              disabled={savingPlatform || platformSaved}
+              className="btn btn-sage w-full py-2.5 text-xs flex items-center justify-center gap-2"
+            >
+              {savingPlatform ? (
+                <>
+                  <Loader2 size={15} className="animate-spin" /> Saving...
+                </>
+              ) : platformSaved ? (
+                <>
+                  <Check size={15} /> Saved
+                </>
+              ) : (
+                <>
+                  <Bot size={15} /> Save as connected platform
+                </>
+              )}
+            </button>
+          </Step>
+        )}
       </div>
 
       {revealFor && (

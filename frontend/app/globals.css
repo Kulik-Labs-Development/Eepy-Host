@@ -502,6 +502,60 @@ body::after {
 
 
 /* ---------------------------------------------------------------------------
+ * Platform logo marquee (the Overview Connect section's scrolling row, 12-20).
+ * The track holds TWO identical .marquee-set halves back to back; the loop
+ * ends at -50% (exactly one set), so the seam never shows. Speed is one lap
+ * in ~48s - the row orients ("which platforms this works with"), it does not
+ * perform. The currentColor marks (simple-icons class) inherit the badge's
+ * ink color; the multicolor logos carry their own fills.
+ * ------------------------------------------------------------------------- */
+.marquee {
+  overflow: hidden;
+  /* Soft edge fade so icons enter and leave instead of clipping. */
+  -webkit-mask-image: linear-gradient(90deg, transparent, black 8%, black 92%, transparent);
+  mask-image: linear-gradient(90deg, transparent, black 8%, black 92%, transparent);
+}
+.marquee-track {
+  display: flex;
+  width: max-content;
+  animation: eepy-marquee 48s linear infinite;
+}
+.marquee-set {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  /* The padding makes the wrap-around gap equal to the inner gap. */
+  padding-right: 1.25rem;
+}
+@keyframes eepy-marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+.marquee-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background: theme('colors.night.raise');
+  border: 2px solid theme('colors.night.line');
+  padding: 9px;
+  /* The single-color marks render in the page ink. */
+  color: theme('colors.ink.DEFAULT');
+}
+.marquee-badge img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* ---------------------------------------------------------------------------
  * Reduced motion (ANIMATION standard, restraint rule 3): no animation at
  * all. Every state swap is instant and the idle loops (starfield twinkle,
  * float-z glyphs, blink cursor, LED pulse, skeleton pulse, busy spinners)

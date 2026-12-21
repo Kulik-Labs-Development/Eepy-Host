@@ -28,6 +28,7 @@ import { Skel } from '@/src/components/Skeleton';
 
 interface Props {
   onClose: () => void;
+  onSaved?: () => void; // set when opened from the setup wizard: the save-as-platform step renders
 }
 
 interface ToolKey {
@@ -47,7 +48,7 @@ function authHeaders(): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-export default function OpenWebUIPanel({ onClose }: Props) {
+export default function OpenWebUIPanel({ onClose, onSaved }: Props) {
   const [keys, setKeys] = useState<ToolKey[]>([]);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
@@ -60,6 +61,8 @@ export default function OpenWebUIPanel({ onClose }: Props) {
   const [revealBusy, setRevealBusy] = useState(false);
   const [revealError, setRevealError] = useState('');
   const [revealedKey, setRevealedKey] = useState<string | null>(null);
+  const [savingPlatform, setSavingPlatform] = useState(false);
+  const [platformSaved, setPlatformSaved] = useState(false);
 
   // Modal view enter/exit (300ms in / 240ms out, ANIMATION standard).
   const { phase, handleClose } = useModalPhase();
@@ -172,6 +175,30 @@ export default function OpenWebUIPanel({ onClose }: Props) {
         setTimeout(() => setCopied(null), 1500);
       })
       .catch(() => {});
+  };
+
+  // The wizard's terminal: record this platform in the user's connected
+  // platforms (the Overview's active connections). No credentials - a record.
+  const savePlatform = async () => {
+    setSavingPlatform(true);
+    setError('');
+    try {
+      const res = await fetch(`${getApiUrl()}/api/mcp/platforms`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ platform: 'open-webui' }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.detail || `Backend returned ${res.status}`);
+      }
+      setPlatformSaved(true);
+      onSaved?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingPlatform(false);
+    }
   };
 
   const newestKey = keys.find((k) => k.key);
@@ -393,6 +420,34 @@ export default function OpenWebUIPanel({ onClose }: Props) {
             connected. Revoke the key here at any time to cut access instantly.
           </p>
         </Step>
+
+        {onSaved && (
+          <Step title="Save Open WebUI as a connected platform" step="4">
+            <p className="text-xs text-ink-faint mb-3 leading-relaxed font-body">
+              Once the Tool Server is added in Open WebUI, save the platform here so it shows under your active
+              connections - you can rename or remove it any time.
+            </p>
+            <button
+              onClick={savePlatform}
+              disabled={savingPlatform || platformSaved}
+              className="btn btn-blush w-full py-2.5 text-xs flex items-center justify-center gap-2"
+            >
+              {savingPlatform ? (
+                <>
+                  <Loader2 size={15} className="animate-spin" /> Saving...
+                </>
+              ) : platformSaved ? (
+                <>
+                  <Check size={15} /> Saved
+                </>
+              ) : (
+                <>
+                  <Plug size={15} /> Save as connected platform
+                </>
+              )}
+            </button>
+          </Step>
+        )}
       </div>
 
       {revealFor && (

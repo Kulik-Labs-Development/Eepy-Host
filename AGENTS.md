@@ -79,6 +79,16 @@ docker container in production), short-lived and idle-reaped.
   directory plus a per-user historical usage view: LIFETIME aggregates off
   the metering rows, a per-template/per-tool breakdown, and a 90-day daily
   chart; see "Metering" and "MCP API Surface" below).
+- The dashboard overview (app/dashboard/page.tsx) reworked 12-20: the three
+  per-platform connector cards are ONE "Connect Eepy Host to your AI
+  provider" section (a scrolling platform-logo marquee out of
+  public/platform-icons/, official marks) whose button opens the setup
+  wizard (src/components/AIPlatformWizard.tsx - a platform picker: Custom AI
+  Platform leads, then Open WebUI / Gemini / Opencode / Claude Desktop /
+  Cursor). Every flow is the existing panel with a terminal save-as-platform
+  step (POST /api/mcp/platforms - the per-user MCPPlatformConnection record,
+  no credentials) + a CustomPlatformPanel for platforms without a built-in
+  flow.
 - HappyFox Help Desk is Template #1: seeded at startup in `main.py`
   (`seed_mcp_templates()`, idempotent) with `approved_by_admin=True`, and runs
   on the **modular sidecar runtime** (`runtime=mcp-server`) from the
@@ -883,9 +893,14 @@ docker container in production), short-lived and idle-reaped.
 │   ├── context/AuthContext.tsx
 │   ├── lib/api.ts            # getApiUrl(): *.eepy.host → https://api.eepy.host
 │   ├── lib/mcp.ts            # template icon map, repo-label helper
+│   ├── public/platform-icons/ # official marks for the overview's connect
+│   │                          #   marquee + the setup wizard's platform cards
 │   ├── src/components/       # MCPConnectionWizard, OpenWebUIExportPanel,
-│   │                         #   AIPlatformConnectorPanel, UsageHistoryPanel
-│   │                         #   (the Admin Panel's per-user usage drill-down)
+│   │                         #   AIPlatformConnectorPanel, AIPlatformWizard
+│   │                         #   (the overview's setup-wizard picker),
+│   │                         #   GeminiOAuthPanel, CustomPlatformPanel,
+│   │                         #   UsageHistoryPanel (the Admin Panel's
+│   │                         #   per-user usage drill-down)
 │   └── Dockerfile            # frontend image (built by CI)
 ├── deploy/
 │   ├── docker-compose.yml    # db + backend + frontend (no secrets in file)
