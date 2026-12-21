@@ -4,7 +4,10 @@
 // hatch for platforms Eepy has no built-in setup flow for - the user's own
 // harness, a client not on the list, any MCP-capable tool. It carries the
 // two connection primitives (the MCP endpoint + an API key, or the OAuth URL
-// for clients that can handshake) and ends in the save-as-platform step.
+// for clients that can handshake) and ends in the save-as-platform step -
+// only when opened from the setup wizard (onSaved set). A re-run from an
+// Active Connections card shows the primitives alone (the record already
+// exists; re-saving would duplicate it).
 
 import { useState } from 'react';
 import { X, Copy, Check, Plug, Loader2 } from 'lucide-react';
@@ -96,9 +99,11 @@ export default function CustomPlatformPanel({ onClose, onSaved }: Props) {
             If your platform can run the OAuth handshake instead, use the same endpoint URL - the client
             negotiates the token with Eepy, you sign in and approve.
           </li>
-          <li>
-            Save the platform below so it appears under your active connections.
-          </li>
+          {onSaved && (
+            <li>
+              Save the platform below so it appears under your active connections.
+            </li>
+          )}
         </ol>
 
         <div className="flex items-center gap-2 min-w-0 mb-4">
@@ -110,35 +115,39 @@ export default function CustomPlatformPanel({ onClose, onSaved }: Props) {
           </button>
         </div>
 
-        <label className="label-pixel mb-1.5 block">Platform name</label>
-        <input
-          type="text"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          maxLength={60}
-          placeholder="My custom agent"
-          className="input-pixel w-full mb-4"
-        />
+        {onSaved && (
+          <>
+            <label className="label-pixel mb-1.5 block">Platform name</label>
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              maxLength={60}
+              placeholder="My custom agent"
+              className="input-pixel w-full mb-4"
+            />
 
-        <button
-          onClick={savePlatform}
-          disabled={saving || saved}
-          className="btn btn-blush w-full py-2.5 text-xs flex items-center justify-center gap-2"
-        >
-          {saving ? (
-            <>
-              <Loader2 size={15} className="animate-spin" /> Saving...
-            </>
-          ) : saved ? (
-            <>
-              <Check size={15} /> Saved
-            </>
-          ) : (
-            <>
-              <Plug size={15} /> Save as connected platform
-            </>
-          )}
-        </button>
+            <button
+              onClick={savePlatform}
+              disabled={saving || saved}
+              className="btn btn-blush w-full py-2.5 text-xs flex items-center justify-center gap-2"
+            >
+              {saving ? (
+                <>
+                  <Loader2 size={15} className="animate-spin" /> Saving...
+                </>
+              ) : saved ? (
+                <>
+                  <Check size={15} /> Saved
+                </>
+              ) : (
+                <>
+                  <Plug size={15} /> Save as connected platform
+                </>
+              )}
+            </button>
+          </>
+        )}
       </div>
     </div>
   );

@@ -112,11 +112,25 @@ docker container in production), short-lived and idle-reaped.
   Cursor). Every flow is the existing panel with a terminal save-as-platform
   step (POST /api/mcp/platforms - the per-user MCPPlatformConnection record,
   no credentials) + a CustomPlatformPanel for platforms without a built-in
-  flow. Below it, the Active Connections section renders one card per saved
-  platform (Open = re-run that platform's flow, Rename, Remove). Below that,
-  a stats block: connected platforms / active Eepy API tokens / MCP servers
-  set up / API calls over 30 days (the account-wide GET /api/mcp/usage/summary
-  window).
+  flow. 12-20 round 3 (the flow separation): each flow is scoped to its own
+  platform - no list of the user's other connections inside it. The two
+  key-carrying flows (the Open WebUI panel + the shared MCP-client panel)
+  keep key creation + the just-created key in step 1, and the MCP-client
+  flow's step 3 carries only the opened client's config snippet (the
+  generic no-platformKey opening keeps all three); the API-key management
+  list they used to render there (view (password-gated reveal) /
+  revoke / remove, one row per Tool API Key) moved to the overview's Eepy
+  API keys section, and a flow re-run from an Active Connections card (the
+  card's Edit button) also drops the save-as-platform step - the record
+  already exists, re-saving would duplicate it. Below it, the Active
+  Connections section renders one card per saved platform (Edit = re-run
+  that platform's flow, Rename, Remove; the card's subheader line under the
+  renamable title names the platform that was set up - the key's label,
+  hidden when the title is the label itself). Below that, the Eepy API keys
+  section (the account-wide key list; the "Active Eepy API tokens" stat is
+  its active rows), then a stats block: connected platforms / active Eepy
+  API tokens / MCP servers set up / API calls over 30 days (the account-wide
+  GET /api/mcp/usage/summary window).
 - HappyFox Help Desk is Template #1: seeded at startup in `main.py`
   (`seed_mcp_templates()`, idempotent) with `approved_by_admin=True`, and runs
   on the **modular sidecar runtime** (`runtime=mcp-server`) from the
@@ -818,9 +832,12 @@ docker container in production), short-lived and idle-reaped.
   (bridge for mcp-server, registry for native) with the same per-call
   credential checks; built-in `eepy__status` tool shows what is connected
   (including the instance keys per template).
-  The dashboard's "AI Platforms (MCP)" section
-  (`AIPlatformConnectorPanel`) creates keys and offers copy-paste configs
-  per client. Eepy-side tools surface upstream errors as `isError` MCP
+  The dashboard's "AI Platforms (MCP)" flow
+  (`AIPlatformConnectorPanel`) creates keys in its first step (the
+  key-management list it used to render there - view / revoke / remove -
+  moved to the overview's Eepy API keys section, 12-20 round 3) and offers
+  the copy-paste config for the client it is opened for (all three only in
+  the generic no-platformKey opening). Eepy-side tools surface upstream errors as `isError` MCP
   results (never transport errors) so the agent can read and react to them.
   An unauthenticated (or rejected) 401 additionally carries
   `WWW-Authenticate: Bearer resource_metadata="..."` - the RFC 9728
