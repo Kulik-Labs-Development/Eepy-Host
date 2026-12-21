@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import { useAuth } from '@/context/AuthContext';
-import { Plug, PlugZap, Crown } from 'lucide-react';
+import { Plug, PlugZap, Crown, Check, X } from 'lucide-react';
 import { getApiUrl } from '@/lib/api';
 import OpenWebUIExportPanel from '@/src/components/OpenWebUIExportPanel';
 import AIPlatformConnectorPanel from '@/src/components/AIPlatformConnectorPanel';
@@ -19,6 +19,24 @@ interface MyConfig {
   template_name: string;
   is_active: boolean;
 }
+
+interface PlatformConnection {
+  id: number;
+  platform: string;
+  display_name: string;
+  created_at: string;
+  updated_at: string | null;
+}
+
+// The Active Connections card icons (per saved platform key; custom falls
+// back to the Plug glyph in the card itself).
+const PLATFORM_ICONS: Record<string, string> = {
+  'open-webui': '/platform-icons/open-webui.png',
+  gemini: '/platform-icons/googlegemini.svg',
+  opencode: '/platform-icons/opencode.png',
+  'claude-desktop': '/platform-icons/anthropic.svg',
+  cursor: '/platform-icons/cursor.svg',
+};
 
 // The Connect section's scrolling row: the platforms Eepy Host can be
 // pointed at (12-20, Max's list). Official marks in /platform-icons; the
@@ -64,13 +82,19 @@ export default function OverviewPage() {
   const [flow, setFlow] = useState<'openwebui' | 'mcp' | 'gemini' | 'custom' | null>(null);
   const [mcpClient, setMcpClient] = useState<McpClientKey | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
+  // The user's connected platforms (the save-as-platform records) - the
+  // Active Connections section renders one card per row.
+  const [platforms, setPlatforms] = useState<PlatformConnection[]>([]);
+  const [editingPlatform, setEditingPlatform] = useState<number | null>(null);
+  const [editName, setEditName] = useState('');
 
-  // The Overview's focal layer: the Connect section, then the 3-card grid -
-  // one stagger wave on first mount (play stays 1, so a re-render never
-  // replays it). The header is chrome and never participates. (The stats
-  // block lands between them in a later 12-20 beat.)
+  // The Overview's focal layer: the Connect section, Active Connections,
+  // then the 3-card grid - one stagger wave on first mount (play stays 1,
+  // so a re-render never replays it). The header is chrome and never
+  // participates. (The stats block lands between them in a later 12-20
+  // beat.)
   const rootRef = useRef<HTMLDivElement>(null);
-  useStaggerIn(rootRef, 1, 2);
+  useStaggerIn(rootRef, 1, 3);
 
   useEffect(() => {
     async function fetchLatestProfile() {
@@ -110,9 +134,64 @@ export default function OverviewPage() {
     }
   }, []);
 
+  const loadPlatforms = useCallback(async () => {
+    try {
+      const res = await fetch(`${getApiUrl()}/api/mcp/platforms`, {
+        headers: authHeaders(),
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setPlatforms(Array.isArray(data) ? data : []);
+      }
+    } catch {
+      // Offline backend - keep last known state.
+    }
+  }, []);
+
   useEffect(() => {
     loadConfigs();
-  }, [loadConfigs]);
+    loadPlatforms();
+  }, [loadConfigs, loadPlatforms]);
+
+  const openPlatformFlow = (platform: string) => {
+    if (platform === 'custom') setFlow('custom');
+    else if (platform === 'open-webui') setFlow('openwebui');
+    else if (platform === 'gemini') setFlow('gemini');
+    else if (platform === 'opencode' || platform === 'claude-desktop' || platform === 'cursor') {
+      setMcpClient(platform);
+      setFlow('mcp');
+    }
+  };
+
+  const renamePlatform = async (id: number) => {
+    const name = editName.trim();
+    setEditingPlatform(null);
+    if (!name) return;
+    try {
+      const res = await fetch(`${getApiUrl()}/api/mcp/platforms/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ display_name: name }),
+      });
+      if (res.ok) loadPlatforms();
+    } catch {
+      // Offline backend - keep last known state.
+    }
+  };
+
+  const removePlatform = async (id: number) => {
+    if (!window.confirm('Remove this platform from your connected list?')) return;
+    try {
+      const res = await fetch(`${getApiUrl()}/api/mcp/platforms/${id}`, {
+        method: 'DELETE',
+        headers: authHeaders(),
+      });
+      if (res.ok) loadPlatforms();
+    } catch {
+      // Offline backend - keep last known state.
+    }
+  };
 
   return (
     <div className="vt-main space-y-10 max-w-6xl mx-auto" ref={rootRef}>
@@ -179,6 +258,85 @@ export default function OverviewPage() {
             ))}
           </div>
         </div>
+      </section>
+
+      {/* Active Connections (12-20 round 2): one card per completed setup
+          wizard run - grows as platforms connect. Open = re-run that
+          platform's flow (the troubleshoot path); Rename/Remove act on the
+          record itself. */}
+      <section data-stagger className="stagger panel pixel-caps p-4 sm:p-6 md:p-8 [--cap:theme('colors.eepy.sage')]">
+        <h3 className="font-pixel font-bold text-xl text-eepy-sage mb-1">Active Connections</h3>
+        <p className="text-ink-faint font-body text-sm mb-5">
+          The platforms you have connected Eepy Host to - open one any time to re-check its setup.
+        </p>
+        {platforms.length === 0 ? (
+          <p className="text-sm text-ink-dim font-body">
+            No platforms connected yet - the setup wizard above adds the first one.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {platforms.map((p) => (
+              <div key={p.id} className="card p-4 flex flex-col gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  {PLATFORM_ICONS[p.platform] ? (
+                    <span className="marquee-badge shrink-0">
+                      <Image src={PLATFORM_ICONS[p.platform]} alt="" width={26} height={26} />
+                    </span>
+                  ) : (
+                    <span className="marquee-badge shrink-0 flex items-center justify-center text-eepy-cream">
+                      <Plug size={20} />
+                    </span>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    {editingPlatform === p.id ? (
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={editName}
+                          onChange={(e) => setEditName(e.target.value)}
+                          maxLength={60}
+                          autoFocus
+                          className="input-pixel flex-1 min-w-0 text-sm"
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') renamePlatform(p.id);
+                          }}
+                        />
+                        <button onClick={() => renamePlatform(p.id)} className="btn-icon" title="Save name" aria-label="Save name">
+                          <Check size={14} />
+                        </button>
+                        <button onClick={() => setEditingPlatform(null)} className="btn-icon" title="Cancel" aria-label="Cancel">
+                          <X size={14} />
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="block font-pixel font-bold text-sm text-ink truncate">{p.display_name}</span>
+                    )}
+                    <span className="block text-[11px] text-ink-dim font-body mt-0.5">
+                      connected {new Date(p.created_at).toLocaleDateString()}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 mt-auto">
+                  <button onClick={() => openPlatformFlow(p.platform)} className="btn btn-ghost px-3 py-1.5 text-xs">
+                    Open
+                  </button>
+                  <button
+                    onClick={() => {
+                      setEditingPlatform(p.id);
+                      setEditName(p.display_name);
+                    }}
+                    className="btn btn-ghost px-3 py-1.5 text-xs"
+                  >
+                    Rename
+                  </button>
+                  <button onClick={() => removePlatform(p.id)} className="btn btn-ghost px-3 py-1.5 text-xs text-eepy-ember">
+                    Remove
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* Dashboard Grid */}
@@ -248,10 +406,11 @@ export default function OverviewPage() {
           onClose={() => {
             setFlow(null);
             loadConfigs();
+            loadPlatforms();
           }}
           onSaved={() => {
             setFlow(null);
-            loadConfigs();
+            loadPlatforms();
           }}
         />
       )}
@@ -263,11 +422,12 @@ export default function OverviewPage() {
             setFlow(null);
             setMcpClient(null);
             loadConfigs();
+            loadPlatforms();
           }}
           onSaved={() => {
             setFlow(null);
             setMcpClient(null);
-            loadConfigs();
+            loadPlatforms();
           }}
         />
       )}
@@ -279,6 +439,7 @@ export default function OverviewPage() {
           }}
           onSaved={() => {
             setFlow(null);
+            loadPlatforms();
           }}
         />
       )}
@@ -288,6 +449,7 @@ export default function OverviewPage() {
           onClose={() => setFlow(null)}
           onSaved={() => {
             setFlow(null);
+            loadPlatforms();
           }}
         />
       )}

@@ -88,7 +88,8 @@ docker container in production), short-lived and idle-reaped.
   Cursor). Every flow is the existing panel with a terminal save-as-platform
   step (POST /api/mcp/platforms - the per-user MCPPlatformConnection record,
   no credentials) + a CustomPlatformPanel for platforms without a built-in
-  flow.
+  flow. Below it, the Active Connections section renders one card per saved
+  platform (Open = re-run that platform's flow, Rename, Remove).
 - HappyFox Help Desk is Template #1: seeded at startup in `main.py`
   (`seed_mcp_templates()`, idempotent) with `approved_by_admin=True`, and runs
   on the **modular sidecar runtime** (`runtime=mcp-server`) from the
