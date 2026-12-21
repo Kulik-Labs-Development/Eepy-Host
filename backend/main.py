@@ -4074,7 +4074,7 @@ def delete_own_account(
 
 @app.get("/user/profile")
 def get_profile(current_user: User = Depends(get_current_user)):
-    return {"full_name": current_user.full_name, "email": current_user.email, "profile_picture": current_user.profile_picture, "username": current_user.username}
+    return {"full_name": current_user.full_name, "email": current_user.email, "profile_picture": current_user.profile_picture, "username": current_user.username, "is_premium": bool(current_user.is_premium)}
 
 class ProfileUpdateIn(BaseModel):
     full_name: str | None = None

@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/context/AuthContext';
-import { Plug, PlugZap, Loader2, Wifi, Bot, Cpu } from 'lucide-react';
+import { Plug, PlugZap, Loader2, Wifi, Bot, Cpu, Crown } from 'lucide-react';
 import { getApiUrl } from '@/lib/api';
 import OpenWebUIExportPanel from '@/src/components/OpenWebUIExportPanel';
 import AIPlatformConnectorPanel from '@/src/components/AIPlatformConnectorPanel';
@@ -32,6 +32,9 @@ function authHeaders(): Record<string, string> {
 export default function OverviewPage() {
   const { user } = useAuth();
   const [displayName, setDisplayName] = useState<string | null>(null);
+  // null = the profile fetch has not resolved yet - the subscription flag
+  // stays off-screen rather than guessing 'free'.
+  const [isPremium, setIsPremium] = useState<boolean | null>(null);
 
   // Open WebUI connection state.
   const [activeKeys, setActiveKeys] = useState<ToolKey[]>([]);
@@ -71,6 +74,7 @@ export default function OverviewPage() {
         if (response.ok) {
           const data = await response.json();
           setDisplayName(data.full_name || user.username);
+          setIsPremium(Boolean(data.is_premium));
         }
       } catch (error) {
         console.error("Failed to fetch latest profile for dashboard:", error);
@@ -145,8 +149,15 @@ export default function OverviewPage() {
           <h2 className="font-pixel font-bold text-2xl sm:text-3xl text-px-sm">
             Welcome back, <span className="text-eepy-blush">{displayName || user?.fullName || user?.username}</span>
           </h2>
-          <p className="text-ink-dim font-console text-[15px] mt-1">
+          <p className="text-ink-dim font-console text-[15px] mt-1 flex items-center gap-2.5 flex-wrap">
             current role: {user?.role.toUpperCase()}
+            {isPremium !== null && (
+              <span className={`chip ${isPremium ? 'chip-amber' : ''} whitespace-nowrap`}>
+                <span className={`led ${isPremium ? 'bg-eepy-amber' : 'bg-ink-dim'}`} />
+                {isPremium && <Crown size={11} className="text-eepy-amber shrink-0" aria-hidden="true" />}
+                subscription status: {isPremium ? 'premium' : 'free'}
+              </span>
+            )}
           </p>
         </div>
         <span className="chip chip-sage self-start sm:self-auto whitespace-nowrap">
