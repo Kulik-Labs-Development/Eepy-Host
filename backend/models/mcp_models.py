@@ -202,7 +202,6 @@ class MCPPlatformConnection(Base):
     display_name = Column(String, nullable=False)
     # Backfill provenance (12-20): the tool key this row was seeded from -
     # the per-key idempotency marker. Wizard-saved rows are NULL.
-    tool_key_id = Column(Integer, ForeignKey('mcp_user_tool_keys.id', ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime, default=_utcnow)
     updated_at = Column(DateTime, onupdate=_utcnow)
 

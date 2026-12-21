@@ -834,86 +834,21 @@ class PlatformConnectionOut(BaseModel):
     updated_at: datetime | None
 
 
-# Key-name aliases for the one-time backfill seed below (the built-in
-# platforms, matched case-insensitively against the user's existing
-# tool-key names; no match = custom).
-_PLATFORM_SEED_ALIASES = (
-    ("open-webui", ("open webui",)),
-    ("gemini", ("gemini",)),
-    ("opencode", ("opencode",)),
-    ("claude-desktop", ("claude",)),
-    ("cursor", ("cursor",)),
-)
-
-
-def _seed_platforms_from_tool_keys(
-    db: Session, user: User, existing: list[MCPPlatformConnection]
-) -> bool:
-    """Backfill (12-20): account for the user's existing active tool keys
-    in their Active Connections list, for accounts that predate the setup
-    wizard.
-
-    Per-key idempotent: a key gets a row the first time it is seen without
-    one (tool_key_id is the marker, so renaming a card never breaks the
-    match), and a wizard save never blocks the remaining keys. Deleting a
-    seeded card re-seeds it on the next load - accepted v1 behavior. The
-    keys themselves are never touched. Returns True if any row was created
-    (the caller re-queries).
-    """
-    seeded_key_ids = {r.tool_key_id for r in existing if r.tool_key_id is not None}
-    keys = (
-        db.query(MCPUserToolKey)
-        .filter(MCPUserToolKey.owner_id == user.id, MCPUserToolKey.is_active == True)  # noqa: E712
-        .order_by(MCPUserToolKey.id)
-        .all()
-    )
-    added = 0
-    for key in keys:
-        if key.id in seeded_key_ids:
-            continue
-        lowered = (key.name or "").lower()
-        platform = "custom"
-        for platform_key, aliases in _PLATFORM_SEED_ALIASES:
-            if any(alias in lowered for alias in aliases):
-                platform = platform_key
-                break
-        db.add(MCPPlatformConnection(
-            user_id=user.id,
-            platform=platform,
-            display_name=(key.name or "").strip() or PLATFORM_LABELS[platform],
-            tool_key_id=key.id,
-        ))
-        added += 1
-    if added:
-        db.commit()
-        return True
-    return False
-
-
 @router.get("/platforms", response_model=list[PlatformConnectionOut])
 def list_platform_connections(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """List the user's connected AI platforms (the Overview's Active
-    Connections cards), newest first. One row per completed wizard run,
-    plus one row per the user's active tool keys (the 12-20 backfill -
-    per-key idempotent; the keys themselves are never touched).
+    Connections cards), newest first. One row per completed wizard run -
+    the list is never seeded from anything else, so Remove stays removed.
     """
-    rows = (
+    return (
         db.query(MCPPlatformConnection)
         .filter(MCPPlatformConnection.user_id == current_user.id)
         .order_by(MCPPlatformConnection.created_at.desc(), MCPPlatformConnection.id.desc())
         .all()
     )
-    if _seed_platforms_from_tool_keys(db, current_user, rows):
-        rows = (
-            db.query(MCPPlatformConnection)
-            .filter(MCPPlatformConnection.user_id == current_user.id)
-            .order_by(MCPPlatformConnection.created_at.desc(), MCPPlatformConnection.id.desc())
-            .all()
-        )
-    return rows
 
 
 @router.post("/platforms", response_model=PlatformConnectionOut, status_code=201)

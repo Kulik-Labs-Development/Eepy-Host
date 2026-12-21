@@ -121,40 +121,33 @@ def _seed_keys(owner_id: int, rows: list[tuple[str, bool]]) -> None:
         db.close()
 
 
-def test_platforms_seed_from_existing_tool_keys(client):
-    """The 12-20 backfill: an account that has tool keys but no saved
-    platform connections gets one row per active key (alias match on the
-    key name, no match = custom), and the seed is per-key idempotent - a
-    wizard save never blocks the remaining keys, and no key is ever
-    seeded twice."""
+def test_platforms_list_is_never_seeded_from_tool_keys(client):
+    """The backfill seed passes are gone (removed 12-20 after the
+    migration finished): tool keys never create platform rows - the list
+    holds wizard saves only, and a deleted card stays deleted (the seed
+    used to re-add it on the next load, which read as a broken Remove).
+    Seeded rows from the migration window keep working: they are ordinary
+    rows now."""
     name, token = _mk_user(client)
     _seed_keys(_user_id(name), [
         ("My custom agent", True),
         ("Open WebUI", True),
-        ("Old revoked key", False),
+        ("Cursor", True),
     ])
 
-    # First call: the seed runs. Newest first = the Open WebUI key
-    # (created second, so the higher platform row id).
+    # Keys alone produce no rows.
     r = client.get("/api/mcp/platforms", headers=_h(token))
     assert r.status_code == 200, r.text
-    data = r.json()
-    assert [d["platform"] for d in data] == ["open-webui", "custom"]
-    assert [d["display_name"] for d in data] == ["Open WebUI", "My custom agent"]
+    assert r.json() == []
 
-    # Second call: still exactly the two seeded rows (idempotent).
-    data = client.get("/api/mcp/platforms", headers=_h(token)).json()
-    assert [d["platform"] for d in data] == ["open-webui", "custom"]
-
-    # The 22:44 case: a wizard save makes the list non-empty, and a fresh
-    # active key still gets its card on the next load.
+    # A wizard save lists - and nothing else ever appears.
     r = client.post("/api/mcp/platforms", json={"platform": "gemini"}, headers=_h(token))
     assert r.status_code == 201, r.text
-    _seed_keys(_user_id(name), [("Cursor", True)])
     data = client.get("/api/mcp/platforms", headers=_h(token)).json()
-    assert [d["platform"] for d in data] == ["cursor", "gemini", "open-webui", "custom"]
+    assert [d["platform"] for d in data] == ["gemini"]
+    assert [d["platform"] for d in client.get("/api/mcp/platforms", headers=_h(token)).json()] == ["gemini"]
 
-    # And again: no duplicates.
-    data = client.get("/api/mcp/platforms", headers=_h(token)).json()
-    assert [d["platform"] for d in data] == ["cursor", "gemini", "open-webui", "custom"]
+    # Remove stays removed (no re-seed on the next load).
+    assert client.delete(f"/api/mcp/platforms/{data[0]['id']}", headers=_h(token)).status_code == 200
+    assert client.get("/api/mcp/platforms", headers=_h(token)).json() == []
 
