@@ -30,6 +30,7 @@ import MCPConnectionWizard from '@/src/components/MCPConnectionWizard';
 import MyMcpServersSections, { type MyConfig } from '@/src/components/MyMcpServersSections';
 import QuickFilters, { type CategoryCount } from '@/src/components/QuickFilters';
 import Reveal from '@/src/components/Reveal';
+import TemplateBadges from '@/src/components/TemplateBadges';
 import { Skel } from '@/src/components/Skeleton';
 import { useStaggerIn } from '@/src/lib/useStaggerIn';
 
@@ -266,7 +267,12 @@ export default function MCPServersPanel({ mode }: Props) {
                           </div>
                         </div>
                       )}
-                      <div className="flex items-center gap-3 mb-2">
+                      {template.is_certified && (
+                        <div className="absolute top-2 right-2 z-10 pointer-events-none">
+                          <TemplateBadges isCertified={template.is_certified} />
+                        </div>
+                      )}
+                      <div className={`flex items-center gap-3 mb-2${template.is_certified ? ' pr-32' : ''}`}>
                         <Link href={infoHref} className="well relative w-11 h-11 block shrink-0" aria-label={`${template.name} details`}>
                           {icon ? (
                             <Image src={icon} alt="" fill sizes="44px" className="object-contain" />

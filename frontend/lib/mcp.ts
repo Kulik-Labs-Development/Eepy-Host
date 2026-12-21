@@ -13,6 +13,7 @@ export interface Template {
   runtime?: string; // "mcp-server" (sidecar/bridge) or "native" (legacy in-backend path)
   hosted?: boolean; // hosted remote MCP (runtime_config.url): no sidecar of ours runs for it.
   // NOTE: the native runtime is NOT "hosted" - it is the legacy in-backend path.
+  is_certified?: boolean; // superuser-curated "Eepy Certified" badge (card corner + info page title)
 }
 
 export function authHeaders(): Record<string, string> {

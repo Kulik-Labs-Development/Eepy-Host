@@ -696,7 +696,12 @@ docker container in production), short-lived and idle-reaped.
   `app/dashboard/servers/library/[templateId]/page.tsx`) carrying the full
   description, the icon, a Connect button, and the upstream GitHub repo
   (`MCPTemplate.repo_url`, seeded per template) as an author credit /
-  code-audit link.
+  code-audit link. A superuser-curated `is_certified`
+  flag (MCPTemplate; NO seed starts True) rides `GET /api/mcp/templates/list`
+  and renders the "Eepy Certified" chip (the yellow hexagon,
+  `frontend/public/badges/epyy-certified.png`, 14px mark + literal label,
+  `src/components/TemplateBadges.tsx`) in the card's top-right corner and
+  beside the info page title.
 - Quick Filters (12-13): the library search sits LEFT-aligned, and a "Quick
   Filters" button (closed by default) opens a chip window over the categories
   with live counts — single-select, Esc / outside-click closes. An active
@@ -929,6 +934,9 @@ docker container in production), short-lived and idle-reaped.
 │   ├── public/app-icons/     # per-integration app icons (PNG, alpha) shown on
 │   │                         #   the library cards + template info pages;
 │   │                         #   template id -> file map in lib/mcp.ts
+│   ├── public/badges/        # template badge marks (256px PNG, transparent):
+│   │                         #   eppy-certified.png - the yellow hexagon behind
+│   │                         #   the "Eepy Certified" chip (TemplateBadges)
 │   ├── context/AuthContext.tsx
 │   ├── lib/api.ts            # getApiUrl(): *.eepy.host → https://api.eepy.host
 │   ├── lib/mcp.ts            # template icon map, repo-label helper
@@ -1034,7 +1042,7 @@ All under `/api/mcp` (router prefix in `api/mcp_endpoints.py`):
 | `POST /api/mcp/platforms` | Record a completed wizard run (save-as-platform): `{platform}` = a fixed key (`custom`, `open-webui`, `gemini`, `opencode`, `claude-desktop`, `cursor` — anything else 400s) + optional `display_name` (defaults to the key's label, max 60). A connection RECORD only — no credentials, no sidecar, no config row | USER |
 | `PATCH /api/mcp/platforms/{platform_id}` | Rename one of the user's connected platforms (`display_name` only — the card's edit path) | USER (owner) |
 | `DELETE /api/mcp/platforms/{platform_id}` | Remove one of the user's connected platforms (the card's remove path; owner-scoped, 404 for another user's row) | USER (owner) |
-| `GET /api/mcp/templates/list` | Approved+enabled templates with config schemas + `repo_url` (upstream repo, author credit / code-audit link) | USER |
+| `GET /api/mcp/templates/list` | Approved+enabled templates with config schemas + `repo_url` (upstream repo, author credit / code-audit link) + `is_certified` (the superuser-curated "Eepy Certified" badge marker - no seed template starts True) | USER |
 | `POST /api/mcp/config/register` | Save credentials for a template (encrypted on write). Optional `instance_key` (+ `name_display`/`display_name`) — the upsert target is (owner, template, instance), so several instances of one template coexist; no key = the primary row. Edit saves MERGE over the stored creds (a BLANK received value keeps the stored one for ANY key — see "Edit-merge semantics" under Critical Developer Nuances); a duplicate register races to a 409 (partial unique indexes); a successful register fires a best-effort post-commit auto-discovery (never fails the register; budgeted + deduped) | USER |
 | `GET /api/mcp/config/list` | User's active configs, one row per INSTANCE (`instance_key`, `name_display`, `last_error`, `discovery_state` capture badge, `effective_tool_count` / `captured_tool_count` — the tool count the card must render; no plaintext creds) | USER |
 | `GET /api/mcp/config/status` | Per active config row → `{id, state}` where state is `connected` (a live sidecar for its (user, template, creds) key on this node, or a hosted template), `idle` (active, no live sidecar) or `error` (`last_error` set) | USER |

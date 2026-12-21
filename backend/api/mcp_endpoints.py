@@ -125,6 +125,10 @@ class TemplateOut(BaseModel):
     runtime: str = "native"
     hosted: bool = False
 
+    # Superuser-curated certification marker: the card/info-page "Eepy
+    # Certified" badge (the yellow hexagon). No seed template starts True.
+    is_certified: bool = False
+
 
 class ConfigOut(BaseModel):
     id: int
@@ -961,6 +965,7 @@ def list_templates(
             runtime=t.runtime,
             hosted=(t.runtime == "mcp-server"
                     and bool(str((t.runtime_config or {}).get("url") or "").strip())),
+            is_certified=bool(t.is_certified),
         )
         for t in templates
     ]

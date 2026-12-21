@@ -49,6 +49,14 @@ class MCPTemplate(Base):
     approved_by_admin = Column(Boolean, default=False, nullable=False)  # Admin approval gate
     enabled_global = Column(Boolean, default=True, nullable=False)       # Feature flag for global enable/disable
 
+    # Superuser-curated certification marker: the "Eepy Certified" badge on
+    # the library card corner + the template info page (the yellow hexagon,
+    # frontend/public/badges/epyy-certified.png). NO seed starts True - which
+    # templates are certified is a per-template curation decision, made after
+    # the flag lands. Existing installs get the column from
+    # sync_database_schema() in main.py (the idempotent ADD COLUMN pattern).
+    is_certified = Column(Boolean, default=False, nullable=False)
+
     created_at = Column(DateTime, default=_utcnow)
     updated_at = Column(DateTime, onupdate=_utcnow)
 

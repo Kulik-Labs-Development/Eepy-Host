@@ -97,6 +97,8 @@ def sync_database_schema():
                 "tools_discovered_at": "TIMESTAMP WITH TIME ZONE",
                 # Upstream repo for the author credit / code-audit link.
                 "repo_url": "VARCHAR(500)",
+                # Superuser-curated certification badge (no seed starts True).
+                "is_certified": "BOOLEAN DEFAULT FALSE NOT NULL",
             }
             for col, col_type in template_required.items():
                 if col not in template_cols:

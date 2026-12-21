@@ -26,6 +26,7 @@ import {
 } from '@/lib/mcp';
 import Alert from '@/src/components/Alert';
 import MCPConnectionWizard from '@/src/components/MCPConnectionWizard';
+import TemplateBadges from '@/src/components/TemplateBadges';
 import { Skel, SkelLine } from '@/src/components/Skeleton';
 import { useStaggerIn } from '@/src/lib/useStaggerIn';
 
@@ -141,7 +142,10 @@ export default function MCPTemplateInfoPage({ params }: Props) {
                 )}
               </div>
               <div className="min-w-0">
-                <h2 className="font-pixel font-bold text-2xl text-ink text-px-sm">{template.name}</h2>
+                <div className="flex items-center gap-3 flex-wrap">
+                  <h2 className="font-pixel font-bold text-2xl text-ink text-px-sm">{template.name}</h2>
+                  <TemplateBadges isCertified={!!template.is_certified} />
+                </div>
                 {template.config_schema?.category && (
                   <div className="mt-2">
                     <span className="chip">{template.config_schema.category}</span>
