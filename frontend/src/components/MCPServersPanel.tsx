@@ -260,19 +260,12 @@ export default function MCPServersPanel({ mode }: Props) {
                       data-stagger
                       className="stagger panel pixel-caps lift p-4 relative overflow-hidden [--cap:theme('colors.eepy.blush')] hover:border-eepy-blush/60 flex flex-col"
                     >
-                      {premium && (
-                        <div className="absolute top-0 right-0 w-28 h-28 overflow-hidden pointer-events-none" aria-hidden="true">
-                          <div className="absolute top-[18px] right-[-38px] rotate-45 bg-eepy-amber text-night-deep font-pixel text-[10px] font-bold tracking-[0.14em] text-center w-[150px] py-1 shadow-pixel-sm">
-                            Premium
-                          </div>
-                        </div>
-                      )}
-                      {template.is_certified && (
+                      {(template.is_certified || premium) && (
                         <div className="absolute top-2 right-2 z-10 pointer-events-none">
-                          <TemplateBadges isCertified={template.is_certified} />
+                          <TemplateBadges isCertified={!!template.is_certified} premium={premium} />
                         </div>
                       )}
-                      <div className={`flex items-center gap-3 mb-2${template.is_certified ? ' pr-32' : ''}`}>
+                      <div className={`flex items-center gap-3 mb-2${template.is_certified ? ' pr-32' : premium ? ' pr-24' : ''}`}>
                         <Link href={infoHref} className="well relative w-11 h-11 block shrink-0" aria-label={`${template.name} details`}>
                           {icon ? (
                             <Image src={icon} alt="" fill sizes="44px" className="object-contain" />

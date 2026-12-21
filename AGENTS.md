@@ -68,7 +68,7 @@ separate project pending its own research + decision. Bump eBay only when
 that decision lands.
 
 The UI + integration-surface contract (card layout, stats windows, the premium
-ribbon, discovery badges, quick filters) lives in DESIGN.md at the repo root
+badge, discovery badges, quick filters) lives in DESIGN.md at the repo root
 and as the wiki's Design Guide page; a beat that changes one updates both in
 the same commit. The backend spawns those sidecars per user (subprocess locally,
 docker container in production), short-lived and idle-reaped.
@@ -701,7 +701,13 @@ docker container in production), short-lived and idle-reaped.
   and renders the "Eepy Certified" chip (the yellow hexagon,
   `frontend/public/badges/epyy-certified.png`, 14px mark + literal label,
   `src/components/TemplateBadges.tsx`) in the card's top-right corner and
-  beside the info page title.
+  beside the info page title. The sidecar-class premium marker is the
+  MATCHED PAIR: the cyan P badge chip (the frontend derivation
+  `runtime === 'mcp-server' && !hosted`, `frontend/public/badges/premium.png`)
+  in the same corner (stacked under the certified chip when both apply) +
+  the info page title - the rotated amber corner ribbon it replaces is gone.
+  The two badges are a matched pair by design: same shape, size and label
+  treatment; only color + mark differ.
 - Quick Filters (12-13): the library search sits LEFT-aligned, and a "Quick
   Filters" button (closed by default) opens a chip window over the categories
   with live counts — single-select, Esc / outside-click closes. An active
@@ -936,7 +942,9 @@ docker container in production), short-lived and idle-reaped.
 │   │                         #   template id -> file map in lib/mcp.ts
 │   ├── public/badges/        # template badge marks (256px PNG, transparent):
 │   │                         #   eppy-certified.png - the yellow hexagon behind
-│   │                         #   the "Eepy Certified" chip (TemplateBadges)
+│   │                         #   the "Eepy Certified" chip; premium.png - the
+│   │                         #   cyan hexagon with the black P behind the
+│   │                         #   "Premium" chip (TemplateBadges)
 │   ├── context/AuthContext.tsx
 │   ├── lib/api.ts            # getApiUrl(): *.eepy.host → https://api.eepy.host
 │   ├── lib/mcp.ts            # template icon map, repo-label helper

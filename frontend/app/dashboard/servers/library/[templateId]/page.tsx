@@ -144,7 +144,10 @@ export default function MCPTemplateInfoPage({ params }: Props) {
               <div className="min-w-0">
                 <div className="flex items-center gap-3 flex-wrap">
                   <h2 className="font-pixel font-bold text-2xl text-ink text-px-sm">{template.name}</h2>
-                  <TemplateBadges isCertified={!!template.is_certified} />
+                  <TemplateBadges
+                    isCertified={!!template.is_certified}
+                    premium={template.runtime === 'mcp-server' && !template.hosted}
+                  />
                 </div>
                 {template.config_schema?.category && (
                   <div className="mt-2">

@@ -2,7 +2,7 @@
 
 How the UI and the integration surface are supposed to look and behave. Written
 for the people who maintain it: when a beat touches cards, stats, the premium
-ribbon or the discovery badges, this is the contract it must not silently break.
+premium badge or the discovery badges, this is the contract it must not silently break.
 Style tokens live in `frontend/tailwind.config.js` + `app/globals.css` (the
 Retro Cozy system: pixel face for headings and labels, console face for numbers,
 `panel` / `well` / `chip` / `btn` component classes) - this guide is about
@@ -16,28 +16,38 @@ Every template row is one of two classes, and the class decides most of the UI:
   pins an upstream MCP server as a git submodule under `integrations/`, CI
   builds it into our own GHCR image, and the backend spawns that image per
   user as a short-lived, idle-reaped container. Eighteen of these exist (Tactical RMM and Outlook each ship two template flavors from one upstream submodule). These
-  are the ones that carry the **Premium ribbon** (see 2).
+  are the ones that carry the **Premium badge** (see 2).
 - **Hosted MCP** (upstream runs their own endpoint): we are only the auth and
   routing gateway - per-user OAuth, device code or API key, encrypted at rest,
-  per-instance credentials. Hosted cards never carry the Premium ribbon and
+  per-instance credentials. Hosted cards never carry the Premium badge and
   never show a sidecar status pill; their liveness is green/red from the
   connection test alone.
 
 The frontend predicate is `runtime === 'mcp-server' && !hosted` - keep it in
 step with the seed census when a template changes class.
 
-## 2. The Premium ribbon
+## 2. The Premium badge
 
 Decided 12-14: the premium flag doubles as the payment-bypass marker -
 superusers and premium users bypass payment checks when the billing leg is
 wired. No separate bypass column, role or checkbox exists; the billing leg
 calls the is_premium-or-superuser decision and nothing else.
 
-The ribbon is a **label, not a gate**. It marks sidecar integrations (the ones
+The badge is a **label, not a gate**. It marks sidecar integrations (the ones
 we build and run images for); hosted remote MCPs never get it. No tier-based
 access gating ships with it - tiers are a future decision, and when one lands
-the ribbon stays as the marker while the gating rides elsewhere. Do not
-re-purpose the ribbon as a paywall signal without a product decision behind it.
+the badge stays as the marker while the gating rides elsewhere. Do not
+re-purpose the badge as a paywall signal without a product decision behind it.
+
+Form (12-21): the rotated amber corner ribbon is retired. The marker is now
+the **Premium badge chip** - the cyan hexagon with the black P
+(`frontend/public/badges/premium.png`) + the literal "Premium" label, the same
+chip design as the "Eepy Certified" chip (`TemplateBadges`, the matched pair:
+only color + mark differ), in the card's top-right corner (stacked under the
+certified chip when a template carries both) and beside the info page title.
+No rotation; the chip is `pointer-events-none` (a label, never a control), and
+the card's name row carries right padding while a chip is present so the two
+never collide.
 
 ## 3. Library card contract (catalog, unconfigured)
 
@@ -142,7 +152,8 @@ band is open.
 
 ## 10. Decisions logged 12-13 23:24 (#eepy-host) + what is still open
 
-- Premium ribbon: every MCP server where WE run a sidecar. Label, not a gate;
+- Premium badge: every MCP server where WE run a sidecar (the rotated corner
+  ribbon is retired; see 2). Label, not a gate;
   the product-development change rides when it spins up.
 - Billing unit (my pick, flagged to the product owner): per-call request count keyed
   (user, template, instance). MCP Responses = telemetry, not billable;

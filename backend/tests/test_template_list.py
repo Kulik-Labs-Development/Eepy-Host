@@ -64,3 +64,20 @@ def test_is_certified_flips_with_the_row(client):
             db.commit()
         finally:
             db.close()
+
+
+def test_premium_derivation_data_path_unchanged(client):
+    """The card's premium marker (now the cyan P badge chip) is derived
+    FRONTEND-side as `runtime === 'mcp-server' && !hosted` (the sidecar
+    class). Those two response fields are the badge's data path - the flag
+    logic is untouched by the badge swap."""
+    token = _mk_user(client)
+    by_id = {row["id"]: row for row in client.get("/api/mcp/templates/list", headers=_h(token)).json()}
+
+    # A sidecar template: the premium derivation is true.
+    assert by_id["happyfox"]["runtime"] == "mcp-server"
+    assert not by_id["happyfox"]["hosted"]
+
+    # A hosted template: the derivation is false (hosted), same runtime.
+    assert by_id["cloudflare"]["runtime"] == "mcp-server"
+    assert by_id["cloudflare"]["hosted"] is True
