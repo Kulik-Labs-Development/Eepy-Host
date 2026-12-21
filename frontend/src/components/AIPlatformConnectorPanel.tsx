@@ -198,10 +198,15 @@ export default function AIPlatformConnectorPanel({ onClose, platformKey, onSaved
   );
 
   const snippets = [
-    { id: 'opencode', client: 'opencode', file: 'opencode.json (project root or ~/.config/opencode/)', code: opencodeConfig },
-    { id: 'claude', client: 'Claude Desktop', file: 'claude_desktop_config.json', code: claudeDesktopConfig },
-    { id: 'cursor', client: 'Cursor', file: '.cursor/mcp.json (project) or ~/.cursor/mcp.json', code: cursorConfig },
+    { id: 'opencode', key: 'opencode' as McpClientKey, client: 'opencode', file: 'opencode.json (project root or ~/.config/opencode/)', code: opencodeConfig },
+    { id: 'claude', key: 'claude-desktop' as McpClientKey, client: 'Claude Desktop', file: 'claude_desktop_config.json', code: claudeDesktopConfig },
+    { id: 'cursor', key: 'cursor' as McpClientKey, client: 'Cursor', file: '.cursor/mcp.json (project) or ~/.cursor/mcp.json', code: cursorConfig },
   ];
+  // 12-20 round 3 (snippet trim): step 3 carries only the config the flow
+  // was opened for - the other clients' snippets are not this platform's
+  // step. The generic opening (no platformKey) keeps all three.
+  const shownSnippets = platformKey ? snippets.filter((s) => s.key === platformKey) : snippets;
+  const multipleSnippets = shownSnippets.length > 1;
 
   return (
     <div className={`fixed inset-0 bg-night-deep/80 flex items-end sm:items-center justify-center sm:p-4 z-[999] backdrop-blur-sm modal-veil-${phase}`}>
@@ -260,7 +265,8 @@ export default function AIPlatformConnectorPanel({ onClose, platformKey, onSaved
                 </div>
               </div>
               <p className="text-xs text-eepy-amber flex items-center gap-1.5 mt-2 font-body">
-                <ShieldAlert size={13} /> Pasted into the configs below - copy them before closing this window.
+                <ShieldAlert size={13} /> Pasted into the {multipleSnippets ? 'configs' : 'config'} below - copy{' '}
+                {multipleSnippets ? 'them' : 'it'} before closing this window.
               </p>
             </div>
           )}
@@ -308,19 +314,32 @@ export default function AIPlatformConnectorPanel({ onClose, platformKey, onSaved
           </div>
         </Step>
 
-        {/* Step 3 - client configs */}
-        <Step title="Paste the config into your AI platform" step="3">
+        {/* Step 3 - the client config: only the opened client's snippet when
+            the flow is scoped to one (12-20 round 3) - the other clients'
+            configs are not this platform's step. */}
+        <Step
+          title={platformKey ? `Paste the config into ${CLIENT_NAMES[platformKey]}` : 'Paste the config into your AI platform'}
+          step="3"
+        >
           <ol className="text-[13px] text-ink-soft space-y-2 list-decimal list-inside leading-relaxed font-body mb-4">
-            <li>Create a key above (step 1) - it is embedded in the configs below.</li>
-            <li>
-              Save the matching snippet to the file shown. Your client picks it up on
-              <span className="text-ink font-bold"> restart / reconnect</span> (opencode: quit + relaunch).
-            </li>
+            <li>Create a key above (step 1) - it is embedded in the {multipleSnippets ? 'configs' : 'config'} below.</li>
+            {platformKey ? (
+              <li>
+                Save this snippet to the file shown. {CLIENT_NAMES[platformKey]} picks it up on
+                <span className="text-ink font-bold"> restart / reconnect</span>
+                {platformKey === 'opencode' ? ' (quit + relaunch)' : ''}.
+              </li>
+            ) : (
+              <li>
+                Save the matching snippet to the file shown. Your client picks it up on
+                <span className="text-ink font-bold"> restart / reconnect</span> (opencode: quit + relaunch).
+              </li>
+            )}
             <li>Done - every Eepy tool appears in your agent. New integrations you connect later show up automatically.</li>
           </ol>
 
           <div className="space-y-3">
-            {snippets.map((s) => (
+            {shownSnippets.map((s) => (
               <div key={s.id} className="card p-3">
                 <div className="flex items-center justify-between gap-3 mb-2">
                   <div className="min-w-0">

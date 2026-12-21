@@ -115,8 +115,10 @@ docker container in production), short-lived and idle-reaped.
   flow. 12-20 round 3 (the flow separation): each flow is scoped to its own
   platform - no list of the user's other connections inside it. The two
   key-carrying flows (the Open WebUI panel + the shared MCP-client panel)
-  keep key creation + the just-created key in step 1; the API-key
-  management list they used to render there (view (password-gated reveal) /
+  keep key creation + the just-created key in step 1, and the MCP-client
+  flow's step 3 carries only the opened client's config snippet (the
+  generic no-platformKey opening keeps all three); the API-key management
+  list they used to render there (view (password-gated reveal) /
   revoke / remove, one row per Tool API Key) moved to the overview's Eepy
   API keys section, and a flow re-run from an Active Connections card (the
   card's Open button) also drops the save-as-platform step - the record
@@ -832,7 +834,8 @@ docker container in production), short-lived and idle-reaped.
   (`AIPlatformConnectorPanel`) creates keys in its first step (the
   key-management list it used to render there - view / revoke / remove -
   moved to the overview's Eepy API keys section, 12-20 round 3) and offers
-  copy-paste configs per client. Eepy-side tools surface upstream errors as `isError` MCP
+  the copy-paste config for the client it is opened for (all three only in
+  the generic no-platformKey opening). Eepy-side tools surface upstream errors as `isError` MCP
   results (never transport errors) so the agent can read and react to them.
   An unauthenticated (or rejected) 401 additionally carries
   `WWW-Authenticate: Bearer resource_metadata="..."` - the RFC 9728
