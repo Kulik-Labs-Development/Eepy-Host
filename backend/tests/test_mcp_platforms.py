@@ -121,11 +121,12 @@ def _seed_keys(owner_id: int, rows: list[tuple[str, bool]]) -> None:
         db.close()
 
 
-def test_platforms_seed_from_existing_tool_keys_once(client):
+def test_platforms_seed_from_existing_tool_keys(client):
     """The 12-20 backfill: an account that has tool keys but no saved
-    platform connections gets one row per active key on the first list
-    call (alias match on the key name, no match = custom), and the seed
-    does not run again once the list is non-empty."""
+    platform connections gets one row per active key (alias match on the
+    key name, no match = custom), and the seed is per-key idempotent - a
+    wizard save never blocks the remaining keys, and no key is ever
+    seeded twice."""
     name, token = _mk_user(client)
     _seed_keys(_user_id(name), [
         ("My custom agent", True),
@@ -144,4 +145,16 @@ def test_platforms_seed_from_existing_tool_keys_once(client):
     # Second call: still exactly the two seeded rows (idempotent).
     data = client.get("/api/mcp/platforms", headers=_h(token)).json()
     assert [d["platform"] for d in data] == ["open-webui", "custom"]
+
+    # The 22:44 case: a wizard save makes the list non-empty, and a fresh
+    # active key still gets its card on the next load.
+    r = client.post("/api/mcp/platforms", json={"platform": "gemini"}, headers=_h(token))
+    assert r.status_code == 201, r.text
+    _seed_keys(_user_id(name), [("Cursor", True)])
+    data = client.get("/api/mcp/platforms", headers=_h(token)).json()
+    assert [d["platform"] for d in data] == ["cursor", "gemini", "open-webui", "custom"]
+
+    # And again: no duplicates.
+    data = client.get("/api/mcp/platforms", headers=_h(token)).json()
+    assert [d["platform"] for d in data] == ["cursor", "gemini", "open-webui", "custom"]
 

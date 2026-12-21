@@ -111,6 +111,27 @@ def sync_database_schema():
                 logger.info("Adding missing column node_id to mcp_sidecars table...")
                 conn.execute(text("ALTER TABLE mcp_sidecars ADD COLUMN node_id VARCHAR(64)"))
 
+            # mcp_platform_connections.tool_key_id: backfill provenance for
+            # the Active Connections seed (12-20) - a row seeded from a tool
+            # key carries the key's id (the per-key idempotency marker);
+            # wizard-saved rows are NULL. v1-seeded rows (created before the
+            # column existed) are adopted in the same step by key-name match.
+            result = conn.execute(text("SELECT column_name FROM information_schema.columns WHERE table_name='mcp_platform_connections'"))
+            platform_cols = {row[0] for row in result}
+            if platform_cols and "tool_key_id" not in platform_cols:
+                logger.info("Adding missing column tool_key_id to mcp_platform_connections table...")
+                conn.execute(text(
+                    "ALTER TABLE mcp_platform_connections ADD COLUMN tool_key_id INTEGER "
+                    "REFERENCES mcp_user_tool_keys(id) ON DELETE SET NULL"
+                ))
+                conn.execute(text(
+                    "UPDATE mcp_platform_connections p SET tool_key_id = k.id "
+                    "FROM mcp_user_tool_keys k WHERE p.tool_key_id IS NULL "
+                    "AND p.user_id = k.owner_id AND lower(p.display_name) = lower(k.name) "
+                    "AND k.is_active AND NOT EXISTS "
+                    "(SELECT 1 FROM mcp_platform_connections p2 WHERE p2.tool_key_id = k.id)"
+                ))
+
             # user_mcp_configs multi-instance roll-forward: instance_key turns
             # the one-row-per-(user, template) table into one row per INSTANCE
             # (NULL/empty = the primary instance, i.e. every pre-existing row).
