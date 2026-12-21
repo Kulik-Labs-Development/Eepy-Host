@@ -562,7 +562,7 @@ body::after {
 /* ---------------------------------------------------------------------------
  * Reduced motion (ANIMATION standard, restraint rule 3): no animation at
  * all. Every state swap is instant and the idle loops (starfield twinkle,
- * float-z glyphs, blink cursor, LED pulse, skeleton pulse, busy spinners)
+ * blink cursor, LED pulse, skeleton pulse, busy spinners)
  * freeze. The `*` rule does not reliably reach the view-transition
  * pseudo-elements, so they are killed explicitly too — belt and braces with
  * the JS gates (withViewTransition / useStaggerIn / Reveal / useModalPhase

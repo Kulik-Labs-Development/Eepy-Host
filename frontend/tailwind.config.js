@@ -64,11 +64,6 @@ module.exports = {
           '0%, 100%': { opacity: '0.2' },
           '50%': { opacity: '1' },
         },
-        'float-z': {
-          '0%': { transform: 'translateY(0)', opacity: '0' },
-          '25%': { opacity: '1' },
-          '100%': { transform: 'translateY(-16px)', opacity: '0' },
-        },
         blink: {
           '0%, 100%': { opacity: '1' },
           '50%': { opacity: '0' },
@@ -80,7 +75,6 @@ module.exports = {
       },
       animation: {
         twinkle: 'twinkle 2.6s steps(2, jump-none) infinite',
-        'float-z': 'float-z 2.8s steps(7) infinite',
         blink: 'blink 1.1s steps(1) infinite',
         led: 'led 1.6s steps(2) infinite',
       },

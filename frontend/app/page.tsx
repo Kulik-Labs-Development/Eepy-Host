@@ -94,7 +94,7 @@ export default function LandingPage() {
             {
               n: '1',
               title: 'Pick a server',
-              desc: 'A growing library of pre-configured MCP servers, each one wired and tested before it lands. The row below is what is in it today.',
+              desc: 'A growing library of pre-configured MCP servers, each one wired and tested before it lands. The list below is what is in it today.',
             },
             {
               n: '2',
