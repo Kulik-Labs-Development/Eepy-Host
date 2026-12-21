@@ -61,6 +61,18 @@ const PLATFORM_ICONS: Record<string, string> = {
   cursor: '/platform-icons/cursor.png',
 };
 
+// The platform labels (mirror of the backend's PLATFORM_LABELS in
+// api/mcp_endpoints.py - the display_name default per key): the Active
+// Connections card's subheader line names the platform that was set up.
+const PLATFORM_LABELS: Record<string, string> = {
+  custom: 'Custom AI Platform',
+  'open-webui': 'Open WebUI',
+  gemini: 'Google Gemini',
+  opencode: 'Opencode',
+  'claude-desktop': 'Claude Desktop',
+  cursor: 'Cursor',
+};
+
 // The Connect section's scrolling row: the platforms Eepy Host can be
 // pointed at (12-20, Max's list). Official marks in /platform-icons as
 // transparent PNGs (the single-color ones pre-rendered in the ink cream).
@@ -409,14 +421,17 @@ export default function OverviewPage() {
         </div>
       </section>
 
-      {/* Active Connections (12-20 round 2): one card per completed setup
-          wizard run - grows as platforms connect. Open = re-run that
-          platform's flow (the troubleshoot path); Rename/Remove act on the
-          record itself. */}
+      {/* Active Connections (12-20 round 2, round 3 card): one card per
+          completed setup wizard run - grows as platforms connect. Edit =
+          re-run that platform's flow (the troubleshoot path; the record
+          already exists, so the re-run drops the save-as-platform step);
+          Rename/Remove act on the record itself. The platform line under
+          the (renamable) title names the platform that was set up - the
+          key's label, hidden when the title is the label itself. */}
       <section data-stagger className="stagger panel pixel-caps p-4 sm:p-6 md:p-8 [--cap:theme('colors.eepy.sage')]">
         <h3 className="font-pixel font-bold text-xl text-eepy-sage mb-1">Active Connections</h3>
         <p className="text-ink-faint font-body text-sm mb-5">
-          The platforms you have connected Eepy Host to - open one any time to re-check its setup.
+          The platforms you have connected Eepy Host to - edit one any time to re-check its setup.
         </p>
         {platforms.length === 0 ? (
           <p className="text-sm text-ink-dim font-body">
@@ -460,6 +475,12 @@ export default function OverviewPage() {
                     ) : (
                       <span className="block font-pixel font-bold text-sm text-ink truncate">{p.display_name}</span>
                     )}
+                    {PLATFORM_LABELS[p.platform] &&
+                      PLATFORM_LABELS[p.platform].toLowerCase() !== p.display_name.trim().toLowerCase() && (
+                        <span className="block text-[11px] text-ink-dim font-body mt-0.5 truncate">
+                          {PLATFORM_LABELS[p.platform]}
+                        </span>
+                      )}
                     <span className="block text-[11px] text-ink-dim font-body mt-0.5">
                       connected {new Date(p.created_at).toLocaleDateString()}
                     </span>
@@ -467,7 +488,7 @@ export default function OverviewPage() {
                 </div>
                 <div className="flex items-center gap-2 mt-auto">
                   <button onClick={() => openPlatformFlow(p.platform)} className="btn btn-ghost px-3 py-1.5 text-xs">
-                    Open
+                    Edit
                   </button>
                   <button
                     onClick={() => {

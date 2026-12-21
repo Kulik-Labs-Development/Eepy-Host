@@ -121,10 +121,12 @@ docker container in production), short-lived and idle-reaped.
   list they used to render there (view (password-gated reveal) /
   revoke / remove, one row per Tool API Key) moved to the overview's Eepy
   API keys section, and a flow re-run from an Active Connections card (the
-  card's Open button) also drops the save-as-platform step - the record
+  card's Edit button) also drops the save-as-platform step - the record
   already exists, re-saving would duplicate it. Below it, the Active
-  Connections section renders one card per saved platform (Open = re-run
-  that platform's flow, Rename, Remove). Below that, the Eepy API keys
+  Connections section renders one card per saved platform (Edit = re-run
+  that platform's flow, Rename, Remove; the card's subheader line under the
+  renamable title names the platform that was set up - the key's label,
+  hidden when the title is the label itself). Below that, the Eepy API keys
   section (the account-wide key list; the "Active Eepy API tokens" stat is
   its active rows), then a stats block: connected platforms / active Eepy
   API tokens / MCP servers set up / API calls over 30 days (the account-wide
