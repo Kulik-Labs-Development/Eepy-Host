@@ -32,30 +32,30 @@ interface PlatformConnection {
 // back to the Plug glyph in the card itself).
 const PLATFORM_ICONS: Record<string, string> = {
   'open-webui': '/platform-icons/open-webui.png',
-  gemini: '/platform-icons/googlegemini.svg',
+  gemini: '/platform-icons/googlegemini.png',
   opencode: '/platform-icons/opencode.png',
-  'claude-desktop': '/platform-icons/anthropic.svg',
-  cursor: '/platform-icons/cursor.svg',
+  'claude-desktop': '/platform-icons/anthropic.png',
+  cursor: '/platform-icons/cursor.png',
 };
 
 // The Connect section's scrolling row: the platforms Eepy Host can be
-// pointed at (12-20, Max's list). Official marks in /platform-icons; the
-// single-color glyphs (simple-icons class) inherit the badge ink, the
-// multicolor logos carry their own fills.
-const PLATFORMS: { name: string; icon: string }[] = [
-  { name: 'Google Gemini', icon: '/platform-icons/googlegemini.svg' },
+// pointed at (12-20, Max's list). Official marks in /platform-icons as
+// transparent PNGs (the single-color ones pre-rendered in the ink cream);
+// w overrides the 40px default height for the wide wordmark.
+const PLATFORMS: { name: string; icon: string; w?: number }[] = [
+  { name: 'Google Gemini', icon: '/platform-icons/googlegemini.png' },
   { name: 'Open WebUI', icon: '/platform-icons/open-webui.png' },
-  { name: 'Anthropic', icon: '/platform-icons/anthropic.svg' },
-  { name: 'OpenAI', icon: '/platform-icons/openai.svg' },
-  { name: 'Bionic (LM Studio)', icon: '/platform-icons/bionic.svg' },
+  { name: 'Anthropic', icon: '/platform-icons/anthropic.png' },
+  { name: 'OpenAI', icon: '/platform-icons/openai.png' },
+  { name: 'Bionic (LM Studio)', icon: '/platform-icons/bionic.png' },
   { name: 'OpenClaw', icon: '/platform-icons/openclaw.png' },
   { name: 'Hermes Agent', icon: '/platform-icons/hermes.png' },
-  { name: 'Cursor', icon: '/platform-icons/cursor.svg' },
+  { name: 'Cursor', icon: '/platform-icons/cursor.png' },
   { name: 'Opencode', icon: '/platform-icons/opencode.png' },
   { name: 'Odysseus', icon: '/platform-icons/odysseus.png' },
-  { name: 'Agent Zero', icon: '/platform-icons/agent-zero.svg' },
-  { name: 'Pi', icon: '/platform-icons/pi.svg' },
-  { name: 'Paperclip', icon: '/platform-icons/paperclip.svg' },
+  { name: 'Agent Zero', icon: '/platform-icons/agent-zero.png' },
+  { name: 'Pi', icon: '/platform-icons/pi.png' },
+  { name: 'Paperclip', icon: '/platform-icons/paperclip.png', w: 174 },
 ];
 
 function authHeaders(): Record<string, string> {
@@ -268,9 +268,13 @@ export default function OverviewPage() {
             {[0, 1].map((dup) => (
               <div key={dup} className="marquee-set" aria-hidden={dup === 1}>
                 {PLATFORMS.map((p) => (
-                  <span key={p.name} className="marquee-badge" title={p.name}>
-                    <Image src={p.icon} alt={dup === 0 ? p.name : ''} width={26} height={26} />
-                  </span>
+                  <Image
+                    key={p.name}
+                    src={p.icon}
+                    alt={dup === 0 ? p.name : ''}
+                    width={p.w || 40}
+                    height={40}
+                  />
                 ))}
               </div>
             ))}

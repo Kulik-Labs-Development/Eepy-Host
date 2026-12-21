@@ -899,6 +899,9 @@ docker container in production), short-lived and idle-reaped.
 │   ├── lib/mcp.ts            # template icon map, repo-label helper
 │   ├── public/platform-icons/ # official marks for the overview's connect
 │   │                          #   marquee + the setup wizard's platform cards
+│   │                          #   (transparent PNGs, 256px; the paperclip
+│   │                          #   wordmark 512w; open-webui + hermes keep
+│   │                          #   their white rounded brand tiles)
 │   ├── src/components/       # MCPConnectionWizard, OpenWebUIExportPanel,
 │   │                         #   AIPlatformConnectorPanel, AIPlatformWizard
 │   │                         #   (the overview's setup-wizard picker),

@@ -48,7 +48,7 @@ const TARGETS: Target[] = [
   },
   {
     key: 'gemini',
-    icon: '/platform-icons/googlegemini.svg',
+    icon: '/platform-icons/googlegemini.png',
     name: 'Google Gemini',
     blurb: 'Gemini connects from the bare URL - it runs the OAuth handshake, you sign in and approve.',
   },
@@ -60,13 +60,13 @@ const TARGETS: Target[] = [
   },
   {
     key: 'claude-desktop',
-    icon: '/platform-icons/anthropic.svg',
+    icon: '/platform-icons/anthropic.png',
     name: 'Claude Desktop',
     blurb: 'claude_desktop_config.json points at the Eepy MCP endpoint with an Eepy API key.',
   },
   {
     key: 'cursor',
-    icon: '/platform-icons/cursor.svg',
+    icon: '/platform-icons/cursor.png',
     name: 'Cursor',
     blurb: '.cursor/mcp.json points at the Eepy MCP endpoint with an Eepy API key.',
   },
