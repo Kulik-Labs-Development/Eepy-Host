@@ -31,31 +31,35 @@ export default function LandingPage() {
       {/* Top Navigation */}
       <nav className="w-full max-w-6xl flex items-center justify-between p-4 z-20">
         <div className="flex items-center gap-3">
-          <ZzzLogo size={40} />
-          <span className="font-pixel font-bold text-xl tracking-tight text-ink text-px-sm">
+          <ZzzLogo size={52} />
+          <span className="font-pixel font-bold text-2xl tracking-tight text-ink text-px-sm">
             Eepy <span className="text-eepy-blush">Host</span>
           </span>
         </div>
         <Link href="/auth">
-          <button className="btn btn-ghost px-5 py-2 text-sm">Log In</button>
+          <button className="btn btn-ghost px-6 py-2.5 text-base">Log In</button>
         </Link>
       </nav>
 
       <main className="z-10 text-center space-y-12 max-w-4xl flex-grow flex flex-col justify-center py-12 w-full">
         {/* Hero mascot — the logo carries the wordmark, so it stands alone: no box, no heading */}
         <div className="flex justify-center mb-2">
-          <div className="relative inline-block">
-            <img
-              src="/eepy-chan.png"
-              alt="Eepy-chan"
-              width={448}
-              height={410}
-              style={{ imageRendering: 'pixelated' }}
-            />
-            <span className="absolute -right-7 top-4 font-pixel font-bold text-eepy-lilac text-lg animate-float-z">z</span>
-            <span className="absolute -right-12 top-0 font-pixel font-bold text-eepy-lilac/80 text-xl animate-float-z" style={{ animationDelay: '0.9s' }}>z</span>
-            <span className="absolute -right-16 top-[-14px] font-pixel font-bold text-eepy-lilac/60 text-2xl animate-float-z" style={{ animationDelay: '1.8s' }}>z</span>
-          </div>
+          <img
+            src="/eepy-chan.png"
+            alt="Eepy-chan"
+            width={504}
+            height={461}
+            style={{ imageRendering: 'pixelated' }}
+          />
+        </div>
+
+        <div className="flex gap-4 justify-center flex-wrap">
+          <Link href="/auth">
+            <button className="btn btn-blush px-10 py-3.5 text-base shadow-glow-blush">Get Started</button>
+          </Link>
+          <Link href="/auth">
+            <button className="btn btn-ghost px-8 py-3.5 text-base">Log In</button>
+          </Link>
         </div>
 
         <div className="space-y-4">
@@ -68,17 +72,21 @@ export default function LandingPage() {
           </p>
         </div>
 
-        <div className="flex gap-4 justify-center pt-2 flex-wrap">
-          <Link href="/auth">
-            <button className="btn btn-blush px-10 py-3.5 text-base shadow-glow-blush">Get Started</button>
-          </Link>
-          <Link href="/auth">
-            <button className="btn btn-ghost px-8 py-3.5 text-base">Log In</button>
-          </Link>
+        {/* The clients */}
+        <div className="max-w-2xl mx-auto">
+          <p className="font-pixel font-bold text-sm text-ink mb-4">Point it at the clients you already run</p>
+          <div className="flex justify-center items-center gap-5 flex-wrap">
+            {CLIENTS.map((c) => (
+              <Image key={c.name} src={c.icon} alt={c.name} width={40} height={40} />
+            ))}
+          </div>
+          <p className="text-ink-dim text-sm font-body mt-4">
+            ...or any other MCP client.
+          </p>
         </div>
 
         {/* How it works — the three literal steps of the product */}
-        <div className="mt-8 sm:mt-12 panel pixel-caps p-6 sm:p-8 max-w-2xl mx-auto text-left space-y-5 [--cap:theme('colors.eepy.lilac')]">
+        <div className="panel pixel-caps p-6 sm:p-8 max-w-2xl mx-auto text-left space-y-5 [--cap:theme('colors.eepy.lilac')]">
           <h2 className="font-pixel font-bold text-xl sm:text-2xl text-ink">
             From the library to your AI in three steps
           </h2>
@@ -86,7 +94,7 @@ export default function LandingPage() {
             {
               n: '1',
               title: 'Pick a server',
-              desc: 'A growing library of pre-configured MCP servers, each one wired and tested before it lands. The row below is what is in it today.',
+              desc: 'A growing library of pre-configured MCP servers, each one wired and tested before it lands. The list below is what is in it today.',
             },
             {
               n: '2',
@@ -109,31 +117,8 @@ export default function LandingPage() {
           ))}
         </div>
 
-        {/* The library, named */}
-        <div className="max-w-2xl mx-auto">
-          <p className="font-pixel font-bold text-sm text-ink mb-4">In the library today</p>
-          <div className="flex flex-wrap justify-center gap-2">
-            {LIBRARY.map((name) => (
-              <span key={name} className="chip">{name}</span>
-            ))}
-          </div>
-        </div>
-
-        {/* The clients */}
-        <div className="max-w-2xl mx-auto">
-          <p className="font-pixel font-bold text-sm text-ink mb-4">Point it at the clients you already run</p>
-          <div className="flex justify-center items-center gap-5 flex-wrap">
-            {CLIENTS.map((c) => (
-              <Image key={c.name} src={c.icon} alt={c.name} width={40} height={40} />
-            ))}
-          </div>
-          <p className="text-ink-dim text-sm font-body mt-4">
-            ...or any other MCP client.
-          </p>
-        </div>
-
         {/* Feature cards — each one a property of the product, stated literally */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6 mt-8 sm:mt-12 pb-8 w-full max-w-4xl mx-auto">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6 w-full max-w-4xl mx-auto">
           {[
             {
               icon: <KeyRound size={22} />,
@@ -163,6 +148,16 @@ export default function LandingPage() {
               <p className="text-ink-faint text-sm leading-relaxed">{feature.desc}</p>
             </div>
           ))}
+        </div>
+
+        {/* The library, named */}
+        <div className="max-w-2xl mx-auto pb-8">
+          <p className="font-pixel font-bold text-sm text-ink mb-4">In the library today</p>
+          <div className="flex flex-wrap justify-center gap-2">
+            {LIBRARY.map((name) => (
+              <span key={name} className="chip">{name}</span>
+            ))}
+          </div>
         </div>
       </main>
 

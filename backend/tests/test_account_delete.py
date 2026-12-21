@@ -21,8 +21,11 @@ from database import SessionLocal, User, UserRole
 from models.mcp_models import (
     MCPSidecar,
     MCPTemplateRequest,
+    MCPUsageEvent,
     MCPUserToolKey,
     UserMCPConfig,
+    UserPlatformRequest,
+    UserRequestComment,
 )
 from utils.crypto import encrypt_secret
 
@@ -312,6 +315,59 @@ class TestAdminRouteUnchanged:
             assert db.query(User).filter(User.id == victim_id).first() is None
         finally:
             db.close()
+
+    def test_admin_delete_cascades_requests_comments_and_tenancy(self, client, monkeypatch):
+        """The admin path shares purge_user_data(): the account's platform
+        request rows, the request comments on them, and at least one other
+        dependent table (tool keys + metering rows) all die with the
+        account."""
+        admin_token = _mk_superuser(client)
+
+        victim, _ = _mk_user(client, "selfdelcasc")
+        victim_id = _user_id(victim)
+        kill_calls = _capture_kills(monkeypatch)
+
+        db = SessionLocal()
+        try:
+            req = UserPlatformRequest(user_id=victim_id, platform_name="CascadeCheck")
+            db.add(req)
+            db.flush()
+            cmt = UserRequestComment(request_id=req.id, user_id=victim_id,
+                                     body="dies with the account")
+            db.add(cmt)
+            db.add(MCPUserToolKey(owner_id=victim_id, key_hash="d" * 64, key_prefix="ddccaabbee"))
+            db.add(MCPUsageEvent(user_id=victim_id, template_id="selfdel-casc-tmpl",
+                                 tool_name="cascade_probe", ok=True, latency_ms=5))
+            db.commit()
+            req_id = req.id
+            cmt_id = cmt.id
+        finally:
+            db.close()
+
+        r = client.delete(f"/superuser/users/{victim_id}", headers=_h(admin_token))
+        assert r.status_code == 200, r.text
+
+        db = SessionLocal()
+        try:
+            assert db.query(User).filter(User.id == victim_id).first() is None
+            assert db.query(UserPlatformRequest).filter(UserPlatformRequest.id == req_id).first() is None
+            assert db.query(UserRequestComment).filter(UserRequestComment.id == cmt_id).first() is None
+            assert db.query(MCPUserToolKey).filter(MCPUserToolKey.owner_id == victim_id).count() == 0
+            assert db.query(MCPUsageEvent).filter(MCPUsageEvent.user_id == victim_id).count() == 0
+        finally:
+            db.close()
+
+        # No config rows seeded, so no sidecar teardown was due.
+        assert kill_calls == []
+
+    def test_admin_delete_refuses_a_non_superuser(self, client):
+        victim, victim_token = _mk_user(client, "selfdelns")
+        victim_id = _user_id(victim)
+
+        r = client.delete(f"/superuser/users/{victim_id}", headers=_h(victim_token))
+        assert r.status_code == 403, r.text
+        # The account survived the attempt.
+        assert client.get("/user/profile", headers=_h(victim_token)).status_code == 200
 
     def test_admin_route_still_purges_tenancy_rows(self, client, monkeypatch):
         """The admin path shares purge_user_data(), so it still tears the

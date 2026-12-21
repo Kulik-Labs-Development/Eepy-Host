@@ -264,17 +264,23 @@ export default function OverviewPage() {
         </div>
         <div className="marquee mt-5" aria-label="AI platforms that can connect to Eepy Host">
           <div className="marquee-track">
+            {/* Two identical halves (the loop wraps at -50% = one half); each
+                half renders the icon set TWICE, so a half is always wider
+                than the viewport and a wide screen can never see past the
+                end of the trail. */}
             {[0, 1].map((dup) => (
               <div key={dup} className="marquee-set" aria-hidden={dup === 1}>
-                {PLATFORMS.map((p) => (
-                  <Image
-                    key={p.name}
-                    src={p.icon}
-                    alt={dup === 0 ? p.name : ''}
-                    width={40}
-                    height={40}
-                  />
-                ))}
+                {[0, 1].map((pass) =>
+                  PLATFORMS.map((p) => (
+                    <Image
+                      key={`${pass}-${p.name}`}
+                      src={p.icon}
+                      alt={dup === 0 && pass === 0 ? p.name : ''}
+                      width={40}
+                      height={40}
+                    />
+                  ))
+                )}
               </div>
             ))}
           </div>

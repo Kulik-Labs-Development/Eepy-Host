@@ -503,11 +503,15 @@ body::after {
 
 /* ---------------------------------------------------------------------------
  * Platform logo marquee (the Overview Connect section's scrolling row, 12-20).
- * The track holds TWO identical .marquee-set halves back to back; the loop
- * ends at -50% (exactly one set), so the seam never shows. Speed is one lap
- * in ~48s - the row orients ("which platforms this works with"), it does not
- * perform. The currentColor marks (simple-icons class) inherit the badge's
- * ink color; the multicolor logos carry their own fills.
+ * The track holds TWO identical .marquee-set halves back to back, and each
+ * half renders the icon set TWICE (two passes) - so a half is always wider
+ * than the viewport and a wide screen can never see past the end of the
+ * trail. The loop ends at -50% (exactly one half = two passes), so the seam
+ * never shows. Speed is one lap in ~96s: the lap covers twice the icons, so
+ * the per-icon pace is the original ~48s-per-set - the row orients ("which
+ * platforms this works with"), it does not perform. The currentColor marks
+ * (simple-icons class) inherit the badge's ink color; the multicolor logos
+ * carry their own fills.
  * ------------------------------------------------------------------------- */
 .marquee {
   overflow: hidden;
@@ -518,7 +522,7 @@ body::after {
 .marquee-track {
   display: flex;
   width: max-content;
-  animation: eepy-marquee 48s linear infinite;
+  animation: eepy-marquee 96s linear infinite;
 }
 .marquee-set {
   display: flex;
@@ -558,7 +562,7 @@ body::after {
 /* ---------------------------------------------------------------------------
  * Reduced motion (ANIMATION standard, restraint rule 3): no animation at
  * all. Every state swap is instant and the idle loops (starfield twinkle,
- * float-z glyphs, blink cursor, LED pulse, skeleton pulse, busy spinners)
+ * blink cursor, LED pulse, skeleton pulse, busy spinners)
  * freeze. The `*` rule does not reliably reach the view-transition
  * pseudo-elements, so they are killed explicitly too — belt and braces with
  * the JS gates (withViewTransition / useStaggerIn / Reveal / useModalPhase

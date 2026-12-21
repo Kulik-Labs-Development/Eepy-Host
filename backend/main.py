@@ -97,6 +97,8 @@ def sync_database_schema():
                 "tools_discovered_at": "TIMESTAMP WITH TIME ZONE",
                 # Upstream repo for the author credit / code-audit link.
                 "repo_url": "VARCHAR(500)",
+                # Superuser-curated certification badge (no seed starts True).
+                "is_certified": "BOOLEAN DEFAULT FALSE NOT NULL",
             }
             for col, col_type in template_required.items():
                 if col not in template_cols:
@@ -3970,6 +3972,7 @@ def purge_user_data(db: Session, user: User) -> None:
         MCPUserToolKey,
         UserMCPConfig,
         UserPlatformRequest,
+        UserRequestComment,
     )
 
     for cfg in db.query(UserMCPConfig).filter(UserMCPConfig.owner_id == user.id).all():
@@ -3985,6 +3988,7 @@ def purge_user_data(db: Session, user: User) -> None:
     db.query(UserMCPConfig).filter(UserMCPConfig.owner_id == user.id).delete(synchronize_session=False)
     db.query(MCPPlatformConnection).filter(MCPPlatformConnection.user_id == user.id).delete(synchronize_session=False)
     db.query(UserPlatformRequest).filter(UserPlatformRequest.user_id == user.id).delete(synchronize_session=False)
+    db.query(UserRequestComment).filter(UserRequestComment.user_id == user.id).delete(synchronize_session=False)
     db.delete(user)
     db.commit()
 

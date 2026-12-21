@@ -49,6 +49,14 @@ class MCPTemplate(Base):
     approved_by_admin = Column(Boolean, default=False, nullable=False)  # Admin approval gate
     enabled_global = Column(Boolean, default=True, nullable=False)       # Feature flag for global enable/disable
 
+    # Superuser-curated certification marker: the "Eepy Certified" badge on
+    # the library card corner + the template info page (the yellow hexagon,
+    # frontend/public/badges/epyy-certified.png). NO seed starts True - which
+    # templates are certified is a per-template curation decision, made after
+    # the flag lands. Existing installs get the column from
+    # sync_database_schema() in main.py (the idempotent ADD COLUMN pattern).
+    is_certified = Column(Boolean, default=False, nullable=False)
+
     created_at = Column(DateTime, default=_utcnow)
     updated_at = Column(DateTime, onupdate=_utcnow)
 
@@ -380,4 +388,27 @@ class UserPlatformRequest(Base):
     user_id = Column(Integer, ForeignKey('users.id', ondelete="CASCADE"), nullable=False, index=True)
     platform_name = Column(String(80), nullable=False)
     description = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=_utcnow)
+
+
+class UserRequestComment(Base):
+    """A comment on ONE platform request: the per-request thread between the
+    submitter and the superuser(s).
+
+    Privacy by route, not by row: the comment endpoints (GET/POST
+    /api/requests/{id}/comments in api/requests_endpoints.py) admit only the
+    request's submitter and superusers, so a thread is NEVER rendered on the
+    shared feed. Deleted with the request it sits on (request_id CASCADE)
+    and with the commenting account (user_id CASCADE; purge_user_data in
+    main.py also deletes the rows explicitly, like every other user-owned
+    table). The body cap is the API's (2000 chars, the request-description
+    shape) - the column is plain Text, like UserPlatformRequest.description.
+    """
+
+    __tablename__ = 'user_request_comments'
+
+    id = Column(Integer, primary_key=True, index=True)
+    request_id = Column(Integer, ForeignKey('user_platform_requests.id', ondelete='CASCADE'), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    body = Column(Text, nullable=False)
     created_at = Column(DateTime, default=_utcnow)

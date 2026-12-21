@@ -1,8 +1,10 @@
 "use client";
 
 import React, { useState, useEffect } from 'react';
-import { Lightbulb, Loader2 } from 'lucide-react';
+import { Lightbulb, Loader2, Trash2 } from 'lucide-react';
 import { getApiUrl } from '@/lib/api';
+import { useAuth } from '@/context/AuthContext';
+import RequestCommentThread from '@/src/components/RequestCommentThread';
 
 // One row of the request feed (GET /api/requests - every row, newest first,
 // with the submitter's username from the backend's users join).
@@ -30,9 +32,13 @@ async function apiError(res: Response): Promise<string> {
 }
 
 export default function RequestsPage() {
+  const { user } = useAuth();
   const [requests, setRequests] = useState<PlatformRequest[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // The row the current user's delete action is working on (null = nothing in
+  // flight) - the same in-flight state the Admin Panel's per-row delete uses.
+  const [deletingRequestId, setDeletingRequestId] = useState<number | null>(null);
 
   const [platformName, setPlatformName] = useState('');
   const [description, setDescription] = useState('');
@@ -59,6 +65,27 @@ export default function RequestsPage() {
   useEffect(() => {
     fetchRequests();
   }, []);
+
+  // The per-row delete on the submitter's OWN rows (DELETE
+  // /api/requests/{id} - owner or superuser): confirm first, the same
+  // destructive-action style as the Admin Panel's per-row request delete.
+  async function deleteRequest(req: PlatformRequest) {
+    if (!confirm(`Delete your request for ${req.platform_name}? This action cannot be undone.`)) return;
+
+    setDeletingRequestId(req.id);
+    try {
+      const res = await fetch(`${getApiUrl()}/api/requests/${req.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${localStorage.getItem('eepy_token')}` },
+      });
+      if (!res.ok) throw new Error(await apiError(res));
+      setRequests(prev => prev.filter(r => r.id !== req.id));
+    } catch (err) {
+      alert(`Error deleting request: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setDeletingRequestId(null);
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -174,16 +201,33 @@ export default function RequestsPage() {
           <div className="space-y-4">
             {requests.map((req) => (
               <div key={req.id} className="card p-4 sm:px-5">
-                <div className="flex items-baseline justify-between gap-3 flex-wrap">
-                  <span className="font-pixel font-bold text-sm text-ink break-words">{req.platform_name}</span>
-                  <span className="text-[11px] text-ink-faint font-body whitespace-nowrap">
-                    {req.username} &middot; {new Date(req.created_at).toLocaleDateString()}
-                  </span>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-baseline justify-between gap-3 flex-wrap">
+                      <span className="font-pixel font-bold text-sm text-ink break-words">{req.platform_name}</span>
+                      <span className="text-[11px] text-ink-faint font-body whitespace-nowrap">
+                        {req.username} &middot; {new Date(req.created_at).toLocaleDateString()}
+                      </span>
+                    </div>
+                    {req.description && (
+                      <p className="text-sm text-ink-soft font-body mt-2 whitespace-pre-line line-clamp-3">
+                        {req.description}
+                      </p>
+                    )}
+                  </div>
+                  {req.username === user?.username && (
+                    <button
+                      onClick={() => deleteRequest(req)}
+                      disabled={deletingRequestId === req.id}
+                      className="btn-icon shrink-0 text-ink-dim hover:text-eepy-ember disabled:opacity-50"
+                      title="Delete Request"
+                    >
+                      {deletingRequestId === req.id ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16} />}
+                    </button>
+                  )}
                 </div>
-                {req.description && (
-                  <p className="text-sm text-ink-soft font-body mt-2 whitespace-pre-line line-clamp-3">
-                    {req.description}
-                  </p>
+                {req.username === user?.username && (
+                  <RequestCommentThread requestId={req.id} canPost />
                 )}
               </div>
             ))}
