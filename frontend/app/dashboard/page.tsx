@@ -218,7 +218,6 @@ export default function OverviewPage() {
             Welcome back, <span className="text-eepy-blush">{displayName || user?.fullName || user?.username}</span>
           </h2>
           <p className="text-ink-dim font-console text-[15px] mt-1 flex items-center gap-2.5 flex-wrap">
-            current role: {user?.role.toUpperCase()}
             {isPremium !== null && (
               <span className={`chip ${isPremium ? 'chip-amber' : ''} whitespace-nowrap`}>
                 <span className={`led ${isPremium ? 'bg-eepy-amber' : 'bg-ink-dim'}`} />
@@ -226,6 +225,7 @@ export default function OverviewPage() {
                 subscription status: {isPremium ? 'premium' : 'free'}
               </span>
             )}
+            current role: {user?.role.toUpperCase()}
           </p>
         </div>
         <span className="chip chip-sage self-start sm:self-auto whitespace-nowrap">
