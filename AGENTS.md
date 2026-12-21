@@ -586,7 +586,11 @@ docker container in production), short-lived and idle-reaped.
  listen address, or the public-url host, and the bridge dials the container
  IP - the Portainer fixed-Host shape). Credentials ride env 1:1
  (STEAM_API_KEY, STEAM_ID, optional ITAD_API_KEY / STEAM_COUNTRY /
- STEAM_LANGUAGE). The seed carries cache_dir /data = the named volume
+ STEAM_LANGUAGE; region + language are config_schema "select" fields -
+ dropdowns carrying the Steam store region list and the Steam language
+ names, first option "auto" = the upstream defaults (profile country /
+ english) - the wizard renders type "select" as a dropdown, 12-20). The
+ seed carries cache_dir /data = the named volume
  backing the upstream's SQLite (STEAM_MCP_DATA_DIR), so memories and the
  recommendation log survive sidecar reaps (the Outlook cache_dir shape) and
  the volume dies with the owning connection. test_tool = get_profile (a

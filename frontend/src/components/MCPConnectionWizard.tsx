@@ -6,7 +6,7 @@
 // in the single encrypted-at-rest register call.
 
 import { useState } from 'react';
-import { X, KeyRound, Eye, EyeOff, Loader2, CheckCircle2, ShieldCheck } from 'lucide-react';
+import { X, KeyRound, Eye, EyeOff, Loader2, CheckCircle2, ShieldCheck, ChevronDown } from 'lucide-react';
 import { getApiUrl } from '@/lib/api';
 import Alert from '@/src/components/Alert';
 import { useModalPhase } from '@/src/components/Reveal';
@@ -17,6 +17,8 @@ export interface SchemaProperty {
   placeholder?: string;
   help?: string;
   required?: boolean;
+  /** type "select" only: the dropdown options (first = the default). */
+  options?: { value: string; label: string }[];
 }
 
 export interface TemplateSchema {
@@ -87,6 +89,7 @@ export default function MCPConnectionWizard({ templateId, templateName, schema, 
 
   const isPassword = (key: string) => properties[key]?.type === 'password';
   const isBoolean = (key: string) => properties[key]?.type === 'boolean';
+  const isSelect = (key: string) => properties[key]?.type === 'select';
 
   // The instance identity block. EDIT (instanceMode): the label is editable,
   // the KEY is locked - it is part of the proxy URL and the MCP tool names an
@@ -161,6 +164,28 @@ export default function MCPConnectionWizard({ templateId, templateName, schema, 
               />
               {formData[key] === 'true' ? 'Enabled' : 'Disabled'}
             </label>
+          ) : isSelect(key) ? (
+            // type "select" (12-20, the Steam store region / language
+            // dropdowns): a fixed option list so a setup never needs a
+            // guess. An EDIT-mode value that is not in the list keeps the
+            // stored value (the select just renders its first option until
+            // the user re-picks).
+            <div className="relative">
+              <KeyRound size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-dim pointer-events-none" />
+              <select
+                required={!isEdit && required.has(key)}
+                value={formData[key] || ''}
+                onChange={(e) => setField(key, e.target.value)}
+                className="input-pixel pl-9 pr-8 appearance-none w-full"
+              >
+                {(prop.options || []).map((opt) => (
+                  <option key={opt.value || `__${opt.label}`} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown size={15} className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-dim pointer-events-none" />
+            </div>
           ) : (
           <div className="relative">
             <KeyRound size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-dim" />
