@@ -175,6 +175,35 @@ class MCPUserToolKey(Base):
     revoked_at = Column(DateTime, nullable=True)
 
 
+class MCPPlatformConnection(Base):
+    """The AI platforms a user has connected Eepy Host to via the setup
+    wizard (the Overview's save-as-platform step, 12-20).
+
+    One row per COMPLETED wizard run - the same platform key may repeat
+    (two Claude Desktop connections are two rows: the connected-platforms
+    count is per completed setup, not per distinct platform). The row is
+    the count behind the Overview's "Connected platforms" stat and each
+    row renders as one card in the Overview's Active Connections section.
+
+    `platform` is a fixed key (see PLATFORM_KEYS in api/mcp_endpoints.py);
+    `display_name` is the user-visible label (defaults to the key's label,
+    editable - it is how two rows of the same platform tell apart). No
+    credentials live here: the wizard's setup steps point at the existing
+    flows (tool server / API key / OAuth URL) - this row is the connection
+    RECORD, not the connection itself. Deleted with the owning account
+    (purge_user_data).
+    """
+
+    __tablename__ = 'mcp_platform_connections'
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete="CASCADE"), nullable=False, index=True)
+    platform = Column(String, nullable=False, index=True)
+    display_name = Column(String, nullable=False)
+    created_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, onupdate=_utcnow)
+
+
 class MCPSidecar(Base):
     """Durable record of long-lived (non-ephemeral) sidecar containers.
 

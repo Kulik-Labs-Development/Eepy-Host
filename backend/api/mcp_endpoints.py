@@ -49,7 +49,13 @@ from api import (
 )
 from auth import decode_access_token, verify_password
 from database import SessionLocal, User, get_db
-from models.mcp_models import MCPTemplate, MCPUsageEvent, MCPUserToolKey, UserMCPConfig
+from models.mcp_models import (
+    MCPPlatformConnection,
+    MCPTemplate,
+    MCPUsageEvent,
+    MCPUserToolKey,
+    UserMCPConfig,
+)
 from utils import rate_limit
 from utils.crypto import decrypt_credentials, decrypt_secret, encrypt_credentials, encrypt_secret
 from utils.logging_setup import logger
@@ -790,6 +796,128 @@ def reveal_tool_api_key(
         ) from err
     logger.info(f"User {current_user.username} re-viewed tool API key id={row.id}")
     return {"id": row.id, "name": row.name, "key": plaintext}
+
+
+# ---------------------------------------------------------------------------
+# Platform connections (the Overview's save-as-platform)
+# ---------------------------------------------------------------------------
+
+# The wizard's fixed platform set (12-20 overview rework): the "Custom AI
+# Platform" escape hatch leads, then the platforms Eepy has built-in setup
+# flows for. The frontend renders one wizard card per key.
+PLATFORM_KEYS = ("custom", "open-webui", "gemini", "opencode", "claude-desktop", "cursor")
+
+PLATFORM_LABELS = {
+    "custom": "Custom AI Platform",
+    "open-webui": "Open WebUI",
+    "gemini": "Google Gemini",
+    "opencode": "Opencode",
+    "claude-desktop": "Claude Desktop",
+    "cursor": "Cursor",
+}
+
+
+class PlatformConnectionIn(BaseModel):
+    platform: str = Field(..., description="One of the wizard's platform keys.")
+    display_name: str | None = Field(None, max_length=60, description="Defaults to the platform's label.")
+
+
+class PlatformConnectionUpdateIn(BaseModel):
+    display_name: str = Field(..., min_length=1, max_length=60)
+
+
+class PlatformConnectionOut(BaseModel):
+    id: int
+    platform: str
+    display_name: str
+    created_at: datetime
+    updated_at: datetime | None
+
+
+@router.get("/platforms", response_model=list[PlatformConnectionOut])
+def list_platform_connections(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """List the user's connected AI platforms (the Overview's Active
+    Connections cards), newest first. One row per completed wizard run."""
+    rows = (
+        db.query(MCPPlatformConnection)
+        .filter(MCPPlatformConnection.user_id == current_user.id)
+        .order_by(MCPPlatformConnection.created_at.desc(), MCPPlatformConnection.id.desc())
+        .all()
+    )
+    return rows
+
+
+@router.post("/platforms", response_model=PlatformConnectionOut, status_code=201)
+def create_platform_connection(
+    body: PlatformConnectionIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Record a completed setup-wizard run (save-as-platform).
+
+    The row is a connection RECORD for the Overview (the connected-platforms
+    count + the Active Connections card) - it stores no credentials, and the
+    same platform key may be saved more than once.
+    """
+    if body.platform not in PLATFORM_KEYS:
+        raise HTTPException(
+            status_code=400, detail=f"Unknown platform. Expected one of: {', '.join(PLATFORM_KEYS)}"
+        )
+    name = (body.display_name or "").strip() or PLATFORM_LABELS[body.platform]
+    row = MCPPlatformConnection(
+        user_id=current_user.id,
+        platform=body.platform,
+        display_name=name[:60],
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    logger.info(f"User {current_user.username} saved platform connection id={row.id} platform={row.platform}")
+    return row
+
+
+@router.patch("/platforms/{platform_id}", response_model=PlatformConnectionOut)
+def update_platform_connection(
+    platform_id: int,
+    body: PlatformConnectionUpdateIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Rename one of the user's connected platforms (the card's edit path)."""
+    row = (
+        db.query(MCPPlatformConnection)
+        .filter(MCPPlatformConnection.id == platform_id, MCPPlatformConnection.user_id == current_user.id)
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Not found")
+    row.display_name = body.display_name.strip()[:60]
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+@router.delete("/platforms/{platform_id}")
+def delete_platform_connection(
+    platform_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Remove one of the user's connected platforms (the card's remove path)."""
+    row = (
+        db.query(MCPPlatformConnection)
+        .filter(MCPPlatformConnection.id == platform_id, MCPPlatformConnection.user_id == current_user.id)
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Not found")
+    db.delete(row)
+    db.commit()
+    logger.info(f"User {current_user.username} deleted platform connection id={platform_id}")
+    return {"status": "deleted", "id": platform_id}
 
 
 # ---------------------------------------------------------------------------

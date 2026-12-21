@@ -3958,6 +3958,7 @@ def purge_user_data(db: Session, user: User) -> None:
     """
     from models.mcp_models import (
         MCPOAuthRefreshToken,
+        MCPPlatformConnection,
         MCPSidecar,
         MCPTemplateRequest,
         MCPUsageEvent,
@@ -3976,6 +3977,7 @@ def purge_user_data(db: Session, user: User) -> None:
     db.query(MCPUsageEvent).filter(MCPUsageEvent.user_id == user.id).delete(synchronize_session=False)
     db.query(MCPUserToolKey).filter(MCPUserToolKey.owner_id == user.id).delete(synchronize_session=False)
     db.query(UserMCPConfig).filter(UserMCPConfig.owner_id == user.id).delete(synchronize_session=False)
+    db.query(MCPPlatformConnection).filter(MCPPlatformConnection.user_id == user.id).delete(synchronize_session=False)
     db.delete(user)
     db.commit()
 
