@@ -1,7 +1,29 @@
 import React from 'react';
 import Link from 'next/link';
-import { Zap, Sparkles, Globe, ShieldCheck } from 'lucide-react';
+import Image from 'next/image';
+import { KeyRound, Box, BarChart3 } from 'lucide-react';
 import ZzzLogo from '../src/components/ZzzLogo';
+
+// The current MCP server library (12-20: short labels pulled from the
+// backend seed; the two Outlook and two Tactical RMM flavors share one
+// label each). Re-pull the names from the seed when templates land.
+const LIBRARY = [
+  'Spotify', 'Zoho', 'Outlook', 'eBay Sell', 'Invoice Ninja', 'BookStack',
+  'Ghost', 'Home Assistant', 'Immich', 'Google Analytics', 'X', 'Uber',
+  'Uber Eats', 'Mercury', 'ElevenLabs', 'Cloudflare', 'Backblaze B2',
+  'Atlassian', 'Microsoft Clarity', 'Remarkable', 'TrueNAS', 'Steam',
+  'Portainer', 'Proxmox VE', 'Vaultwarden', 'Tactical RMM', 'HappyFox',
+];
+
+// The MCP clients Eepy Host is pointed at (official marks in
+// /platform-icons, the same set the dashboard marquee uses).
+const CLIENTS = [
+  { name: 'Open WebUI', icon: '/platform-icons/open-webui.png' },
+  { name: 'Google Gemini', icon: '/platform-icons/googlegemini.png' },
+  { name: 'Claude Desktop', icon: '/platform-icons/anthropic.png' },
+  { name: 'Cursor', icon: '/platform-icons/cursor.png' },
+  { name: 'Opencode', icon: '/platform-icons/opencode.png' },
+];
 
 export default function LandingPage() {
   return (
@@ -36,11 +58,15 @@ export default function LandingPage() {
           </div>
         </div>
 
-        <p className="text-ink-soft text-lg sm:text-2xl max-w-2xl mx-auto leading-relaxed font-medium">
-          The cozy corner of the internet for the{' '}
-          <span className="text-eepy-pink font-bold">Vibe Coder</span>. Host your MCP
-          servers in a space built for focus, flow, and a good long nap.
-        </p>
+        <div className="space-y-4">
+          <h1 className="font-pixel font-bold text-2xl sm:text-3xl text-ink max-w-2xl mx-auto leading-relaxed text-px-sm">
+            Your AI, connected to the <span className="text-eepy-pink">services you already use</span>
+          </h1>
+          <p className="text-ink-soft text-base sm:text-lg max-w-2xl mx-auto leading-relaxed">
+            Eepy Host is a hosted MCP gateway. Pick a server from the library, plug in your own
+            credentials, and point your AI client at it. One URL and one key per connection.
+          </p>
+        </div>
 
         <div className="flex gap-4 justify-center pt-2 flex-wrap">
           <Link href="/auth">
@@ -51,41 +77,85 @@ export default function LandingPage() {
           </Link>
         </div>
 
-        {/* Core Feature Highlight — a game dialog box */}
-        <div className="mt-8 sm:mt-12 panel pixel-caps p-6 sm:p-8 max-w-2xl mx-auto text-left space-y-4 [--cap:theme('colors.eepy.lilac')]">
-          <div className="flex items-center gap-3">
-            <span className="chip chip-lilac">The Engine</span>
-            <Globe size={16} className="text-eepy-sage" />
-          </div>
+        {/* How it works — the three literal steps of the product */}
+        <div className="mt-8 sm:mt-12 panel pixel-caps p-6 sm:p-8 max-w-2xl mx-auto text-left space-y-5 [--cap:theme('colors.eepy.lilac')]">
           <h2 className="font-pixel font-bold text-xl sm:text-2xl text-ink">
-            Connecting Models to the World
+            From the library to your AI in three steps
           </h2>
-          <p className="text-ink-faint text-sm sm:text-base leading-relaxed">
-            Eepy Host is a cozy MCP platform that lets you pick from a curated
-            library of <span className="text-eepy-sage font-semibold">pre-configured servers</span>.
-            Instantly connect your AI models to real-time data, APIs, and local tools —
-            while you rest easy.
-          </p>
-          <div className="pt-2 flex flex-wrap gap-x-5 gap-y-2">
-            <span className="chip"><Zap size={13} className="text-eepy-amber" /> High Performance</span>
-            <span className="chip"><Sparkles size={13} className="text-eepy-blush" /> Zero Friction</span>
+          {[
+            {
+              n: '1',
+              title: 'Pick a server',
+              desc: 'A growing library of pre-configured MCP servers, each one wired and tested before it lands. The row below is what is in it today.',
+            },
+            {
+              n: '2',
+              title: 'Add your own credentials',
+              desc: 'Every connection runs on your own keys and logins, encrypted at rest. Each one also gets its own Eepy API key, so a client only ever sees the servers you connected it to.',
+            },
+            {
+              n: '3',
+              title: 'Point your AI at it',
+              desc: 'Copy the URL and key into Open WebUI, Gemini, Claude Desktop, Cursor, or opencode. OAuth-capable clients like Gemini connect with the URL alone.',
+            },
+          ].map((step) => (
+            <div key={step.n} className="flex gap-4">
+              <span className="font-pixel font-bold text-lg text-eepy-sage shrink-0">{step.n}.</span>
+              <div>
+                <h3 className="font-body font-bold text-ink">{step.title}</h3>
+                <p className="text-ink-faint text-sm leading-relaxed mt-1">{step.desc}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* The library, named */}
+        <div className="max-w-2xl mx-auto">
+          <p className="font-pixel font-bold text-sm text-ink mb-4">In the library today</p>
+          <div className="flex flex-wrap justify-center gap-2">
+            {LIBRARY.map((name) => (
+              <span key={name} className="chip">{name}</span>
+            ))}
           </div>
         </div>
 
-        {/* Self-Hosted Pairing Note */}
-        <p className="text-ink-dim text-sm font-console text-[15px] max-w-lg mx-auto leading-relaxed">
-          Best paired with self-hosted LLM interfaces like{' '}
-          <span className="text-eepy-amber">Open WebUI</span> for a{' '}
-          <span className="text-ink-soft underline decoration-eepy-sage decoration-2 underline-offset-4">fully private stack</span>.
-          Your data, your vibes, zero leaks.
-        </p>
+        {/* The clients */}
+        <div className="max-w-2xl mx-auto">
+          <p className="font-pixel font-bold text-sm text-ink mb-4">Point it at the clients you already run</p>
+          <div className="flex justify-center items-center gap-5 flex-wrap">
+            {CLIENTS.map((c) => (
+              <Image key={c.name} src={c.icon} alt={c.name} width={40} height={40} />
+            ))}
+          </div>
+          <p className="text-ink-dim text-sm font-body mt-4">
+            ...or any other MCP client.
+          </p>
+        </div>
 
-        {/* Feature cards */}
+        {/* Feature cards — each one a property of the product, stated literally */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6 mt-8 sm:mt-12 pb-8 w-full max-w-4xl mx-auto">
           {[
-            { icon: <Zap size={22} />, tint: 'text-eepy-amber', cap: "[--cap:theme('colors.eepy.amber')]", title: 'Fast', desc: 'Streamable HTTP endpoints that keep up with your imagination.' },
-            { icon: <ShieldCheck size={22} />, tint: 'text-eepy-sage', cap: "[--cap:theme('colors.eepy.sage')]", title: 'Private', desc: 'Fully self-hosted. Total data sovereignty, encrypted at rest.' },
-            { icon: <Sparkles size={22} />, tint: 'text-eepy-blush', cap: "[--cap:theme('colors.eepy.pink')]", title: 'Cozy', desc: 'A warm little UI that never screams at you. Just soft beeps.' },
+            {
+              icon: <KeyRound size={22} />,
+              tint: 'text-eepy-amber',
+              cap: "[--cap:theme('colors.eepy.amber')]",
+              title: 'One key per connection',
+              desc: 'Every MCP server gets its own Eepy API key. Rotate or revoke one without touching the rest, and hand each client only the access it needs.',
+            },
+            {
+              icon: <Box size={22} />,
+              tint: 'text-eepy-sage',
+              cap: "[--cap:theme('colors.eepy.sage')]",
+              title: 'Contained',
+              desc: 'Your credentials are encrypted at rest, and every server runs in its own sidecar. One misbehaving integration cannot reach the others.',
+            },
+            {
+              icon: <BarChart3 size={22} />,
+              tint: 'text-eepy-blush',
+              cap: "[--cap:theme('colors.eepy.pink')]",
+              title: 'Usage you can read',
+              desc: 'Calls, responses, and errors per server, 30-day totals up front, and the raw rows kept for a year or more.',
+            },
           ].map((feature) => (
             <div key={feature.title} className={`panel pixel-caps lift p-6 text-left ${feature.cap}`}>
               <div className={`well inline-flex p-3 mb-4 ${feature.tint}`}>{feature.icon}</div>
