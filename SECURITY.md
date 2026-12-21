@@ -65,6 +65,12 @@ A high-level summary (the authoritative detail lives in
   clients) authenticate with `eekey_` keys that work only on the MCP proxy,
   native MCP stream, and connection-test routes — never on account or admin
   endpoints — and can be revoked instantly.
+- **Inbound MCP OAuth.** The Gemini-class client path exposes an
+  authorization server: public PKCE-only clients (RFC 7591 dynamic client
+  registration, no client secrets), one-time authorization codes, strict
+  refresh-token rotation (hashed at rest), and the resulting mcp-oauth token
+  is admitted only on the MCP key-allowed routes — never on account or admin
+  endpoints.
 - **Server-enforced RBAC.** Every privileged route validates the JWT role
   server-side; frontend role checks are presentation only.
 - **Rate limiting** on auth routes (proxy-aware so a reverse proxy does not
@@ -76,10 +82,12 @@ A high-level summary (the authoritative detail lives in
   unauthenticated routes from oversized bodies.
 - **Dependency audits** — `pip-audit` and `npm audit` (including dev deps)
   after any dependency bump.
-- **Sidecar containment** — per-user MCP sidecars run with CPU/memory
-  limits, a minimal environment allowlist (the backend's own secrets never
-  leak in), on an isolated docker network with no published ports, are
-  idle-reaped, and are swept for orphans on every backend boot.
+- **Sidecar containment** — per-user MCP sidecars run with a minimal
+  environment allowlist (the backend's own secrets never leak in), on an
+  isolated docker network with no published ports, are idle-reaped, and are
+  swept for orphans on every backend boot. Optional CPU/memory caps (off by
+  default; enabled via env on hosts whose cgroup tree can enforce them) ride
+  the same shape.
 - **Frontend** — no user-HTML rendering, strict Content-Security-Policy,
   and `frame-ancestors 'none'`.
 

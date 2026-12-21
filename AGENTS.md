@@ -32,8 +32,9 @@ mislead, the change is not done until the doc is updated with it.
 ## Project Overview
 
 Eepy Host (https://github.com/Kulik-Labs-Development/Eepy-Host) is a managed
-SaaS MCP gateway. Users connect integrations (HappyFox today; Google Calendar,
-Slack Workspaces, Notion Databases, etc. on the roadmap); Eepy handles the API
+SaaS MCP gateway. Users connect integrations from an admin-approved library
+(thirty templates at last count: sidecar integrations we build plus
+hosted remote MCPs; more on the roadmap); Eepy handles the API
 plumbing, credential management (encrypted at rest), and unified proxy routing
 (`/api/mcp/proxy/{template_id}/{tool_name}`) so their agent can use external
 tools without operational overhead. Agents reach Eepy through TWO connectors,

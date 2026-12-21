@@ -15,7 +15,7 @@ Every template row is one of two classes, and the class decides most of the UI:
 - **Submodule sidecar** (`runtime: "mcp-server"` with an `image`): this repo
   pins an upstream MCP server as a git submodule under `integrations/`, CI
   builds it into our own GHCR image, and the backend spawns that image per
-  user as a short-lived, idle-reaped container. Sixteen of these exist. These
+  user as a short-lived, idle-reaped container. Eighteen of these exist (Tactical RMM and Outlook each ship two template flavors from one upstream submodule). These
   are the ones that carry the **Premium ribbon** (see 2).
 - **Hosted MCP** (upstream runs their own endpoint): we are only the auth and
   routing gateway - per-user OAuth, device code or API key, encrypted at rest,

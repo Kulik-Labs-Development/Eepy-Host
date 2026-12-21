@@ -54,7 +54,8 @@ Eepy Host is a **managed integration layer between LLM agents and real-world Saa
 - **Live connection testing** — users validate stored credentials against the real upstream API from the dashboard in one click.
 - **Modular integration runtime** — integration MCP servers live in their own upstream repos, pulled in as git submodules under `integrations/`. CI builds each submodule into its own sidecar image on every push, and the gateway spawns short-lived, idle-reaped per-user sidecars (subprocess locally, container in production) — updating an integration is a submodule bump, never a backend change.
 - **Open WebUI as a single tool server** — one user-scoped, revocable API key + one OpenAPI spec URL covers *every* integration the user has connected, now and in the future. No per-server imports, ever.
-- **Dashboard** — Overview hub with the Open WebUI tool-server connection and a live status flag; account & profile management; per-server observability (last used, live tests); organization tools for superusers.
+- **Inbound MCP OAuth** — OAuth-capable MCP clients (Gemini and the like) connect Eepy from the bare URL: the gateway acts as the authorization server (RFC 9728/8414 discovery, dynamic client registration, PKCE, a backend-served sign-in + consent step, strict refresh rotation).
+- **Dashboard** — Overview hub with the AI-provider Connect section (setup wizard, Active Connections, account stats) and the Open WebUI tool-server connection; account & profile management; per-server observability (last used, live tests); organization tools for superusers.
 
 ## Design Language
 
@@ -91,10 +92,21 @@ component classes. The full ruleset for agents lives in
 
 ## Built-in Integrations
 
-Each integration is an upstream MCP server we import as a git submodule under
-`integrations/`, build into its own sidecar image in CI, and run as a short-
-lived per-user sidecar. The tool list and behavior are maintained by the
-original author — follow the link for the full, current list of tools.
+The library holds thirty admin-approved templates, all browsable in the
+dashboard's MCP library. Two shapes:
+
+- **Sidecar integrations** — upstream MCP servers we import as git submodules
+  under `integrations/`, build into our own sidecar images in CI, and run as
+  short-lived per-user sidecars (HappyFox and eBay below, plus Portainer,
+  Warden, Proxmox, Tactical RMM, Outlook, Clarity, BookStack, Ghost,
+  Backblaze B2, Spotify, Invoice Ninja, Remarkable, TrueNAS, Steam, and
+  others).
+- **Hosted remote MCPs** — the vendor runs the server; Eepy is the auth and
+  routing gateway (Mercury below, plus Uber, X, Zoho, Cloudflare, Home
+  Assistant, ElevenLabs, Atlassian, Immich, Google Analytics, and others).
+
+The tool list and behavior of each upstream are maintained by the original
+author — follow the link for the full, current list of tools.
 
 | Integration | What it does | Upstream project |
 |-------------|--------------|------------------|
@@ -265,6 +277,7 @@ The backend creates missing tables on startup and seeds the approved template re
 | `DATABASE_URL` | PostgreSQL connection string |
 | `SECRET_KEY` | Long random string; signs JWTs |
 | `MCP_ENCRYPTION_KEY` | Fernet key for credential encryption at rest. Generate with `Fernet.generate_key()`. |
+| `MCP_OAUTH_BASE_URL` | Public base URL the inbound OAuth server (the Gemini-class client path) advertises in its well-known metadata. |
 | `EEPY_MCP_INSTANCE_BACKEND` | How `mcp-server` runtime templates run: `docker` (compose default, pulls the integration image per user) or `subprocess` (local process). |
 | `EEPY_MCP_DOCKER_HOST` | Address used to reach sidecar containers' loopback ports. Compose sets this to `host.docker.internal` automatically. |
 | `EEPY_MCP_INSTANCE_IDLE_TIMEOUT` | Seconds before an idle MCP sidecar is reaped (default `300`). |
@@ -296,6 +309,7 @@ CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on every push/P
 
 - **Backend:** `ruff check` (lint) + `pytest` (auth/JWT, credential encryption, and end-to-end tests for the MCP sidecar bridge against a fake stdio MCP server — no live database or Docker required).
 - **Frontend:** ESLint (`next/core-web-vitals`) + `tsc --noEmit`.
+- **Sidecar images:** a second workflow builds every `integrations/` submodule into its GHCR sidecar image (self-hosted runner), so the deployed gateway always runs exactly the pinned upstream code.
 
 Run locally:
 
@@ -320,7 +334,7 @@ All endpoints live under a single FastAPI app. Interactive docs at `/docs` when 
 | Method & Path | Purpose | Auth |
 |---------------|---------|------|
 | `POST /auth/signup` / `POST /auth/login` | Account creation / JWT session | public |
-| `GET /user/me` | Current profile | JWT |
+| `GET /user/profile` | Current profile (name, role, premium flag) | JWT |
 | `GET /api/mcp/templates/list` | Admin-approved integration library | JWT |
 | `POST /api/mcp/config/register` | Store (encrypted) credentials for an integration | JWT |
 | `GET /api/mcp/config/list` | List the user's connections (no credentials) | JWT |
@@ -334,6 +348,12 @@ All endpoints live under a single FastAPI app. Interactive docs at `/docs` when 
 | `GET /api/mcp/api-keys` | List keys (hash-only; prefixes only) | JWT |
 | `DELETE /api/mcp/api-keys/{id}` | Revoke a key; `?hard=true` deletes the entry entirely | JWT |
 | `POST /api/mcp/api-keys/{id}/reveal` | Re-view a key's plaintext after re-entering the account password | JWT |
+| `GET /.well-known/oauth-protected-resource` + `oauth-authorization-server` | Inbound MCP OAuth discovery (RFC 9728 / RFC 8414) — how a Gemini-class client finds the authorization server | public |
+| `POST /api/mcp/oauth/register` | Dynamic client registration (RFC 7591, public PKCE clients only) | public |
+| `GET /api/mcp/oauth/authorize` + `POST /api/mcp/oauth/token` | Sign-in/consent (backend-served page) + PKCE code exchange and refresh (strict rotation) | public (session on authorize) |
+| `GET /api/mcp/platforms` | The user's connected AI platforms (the Overview's Active Connections; a one-time seed from existing tool keys while the list is empty) | JWT |
+| `POST /api/mcp/platforms` + `PATCH/DELETE .../platforms/{id}` | Save-as-platform records (the setup wizard's terminal step); rename/remove, owner-scoped | JWT (owner) |
+| `GET /api/mcp/usage/summary` | The account's Eepy API call totals over the same 30-day window the per-server cards use | JWT |
 
 ## Security Model
 
@@ -352,7 +372,7 @@ Security vulnerabilities should be reported privately — see [SECURITY.md](SECU
 │   ├── app/
 │   │   ├── auth/             # Unified sign-in / sign-up portal
 │   │   └── dashboard/
-│   │       ├── page.tsx      # Overview: Open WebUI tool server + status flag
+│   │       ├── page.tsx      # Overview: Connect section + setup wizard,
 │   │       ├── servers/      # Active integrations + browsable library
 │   │       ├── account/      # Profile & identity management
 │   │       ├── organization/ # Superuser org hub
@@ -361,6 +381,8 @@ Security vulnerabilities should be reported privately — see [SECURITY.md](SECU
 │   ├── context/AuthContext.tsx
 │   ├── lib/api.ts
 │   └── src/components/       # MCPConnectionWizard, OpenWebUIExportPanel,
+│                             #   AIPlatformWizard, AIPlatformConnectorPanel,
+│                             #   GeminiOAuthPanel, CustomPlatformPanel,
 │                             #   ZzzLogo, CozyBackdrop
 ├── backend/
 │   ├── main.py               # FastAPI app, router mounting, template seeding,
@@ -370,22 +392,36 @@ Security vulnerabilities should be reported privately — see [SECURITY.md](SECU
 │   ├── run_migrations.py     # idempotent schema bootstrap
 │   ├── api/
 │   │   ├── mcp_endpoints.py  # ALL MCP routes: proxy (routes by runtime),
-│   │   │                     #   config lifecycle, tool keys, OpenAPI spec
+│   │   │                     #   config lifecycle, tool keys, platform
+│   │   │                     #   connections, usage, OpenAPI spec
+│   │   ├── mcp_oauth.py      # outbound hosted-OAuth layer (per-user client
+│   │   │                     #   registration + token refresh)
+│   │   ├── mcp_oauth_inbound.py # inbound MCP OAuth AS (RFC 9728/8414/7591,
+│   │   │                     #   PKCE + backend-served login/consent)
+│   │   ├── mcp_stream.py     # native MCP streamable-HTTP endpoint
 │   │   └── mcp_bridge.py     # modular sidecar bridge: spawn/reuse per-user
 │   │                         #   MCP sidecars (subprocess or docker), idle reaper
 │   ├── models/
-│   │   └── mcp_models.py     # Templates, user configs, tool keys,
-│   │                         #   mcp_sidecars (durable sidecar tracking)
+│   │   └── mcp_models.py     # Templates, user configs, tool keys, platform
+│   │                         #   connections, inbound OAuth clients +
+│   │                         #   refresh tokens, usage events, mcp_sidecars
+│   │                         #   (durable sidecar tracking)
 │   ├── utils/
 │   │   ├── crypto.py         # Fernet credential encryption
 │   │   └── logging_setup.py  # shared logger config
 │   ├── alembic/              # Migration structure
 │   └── requirements.txt
-├── integrations/             # upstream MCP server repos, as git submodules
-│   ├── Dockerfile.happyfox   #   CI builds the submodule into the sidecar image
-│   ├── Dockerfile.ebay       #   CI builds the submodule into the sidecar image
+├── integrations/             # 18 upstream MCP server repos, as git
+│   │                         #   submodules; one Dockerfile.<name> each —
+│   │                         #   CI builds each submodule into its sidecar
+│   │                         #   image (eepy-entrypoint.sh shared entrypoint)
 │   ├── happyfox-mcp/         #   → Glitch3dPenguin/happyfox-mcp (submodule)
-│   └── ebay-mcp/             #   → YosefHayim/ebay-mcp (submodule)
+│   ├── ebay-mcp/             #   → YosefHayim/ebay-mcp (submodule)
+│   ├── steam-mcp/            #   → dsp/mcp-server-steam (submodule, pin v2.0.0)
+│   └── ...                   #   portainer, warden, proxmox, trmm, clarity,
+│                             #   bookstack, ghost, b2, spotify, invoiceninja,
+│                             #   outlook, immich, remarkable, truenas, google-
+│                             #   analytics
 └── deploy/
     ├── docker-compose.yml    # db + backend + frontend (no secrets in the file)
     └── stack.env.example     # secret reference — copy to stack.env and fill in
@@ -423,7 +459,7 @@ how changes are made.
 - [x] Single-connection Open WebUI tool server (user-scoped keys, unified spec)
 - [x] Modular MCP sidecar runtime (`mcp-server` templates, idle-reaped per-user sidecars)
 - [ ] Additional integrations (calendar, workspace chat, notes/databases)
-- [ ] Usage analytics (per-template call volume, health)
+- [x] Usage observability (per-instance 30-day call volume, per-tool breakdown, 90-day admin charts)
 - [ ] Template pricing tiers and billing
 
 ## Licensing
