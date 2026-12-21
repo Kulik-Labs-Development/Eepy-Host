@@ -89,7 +89,10 @@ docker container in production), short-lived and idle-reaped.
   step (POST /api/mcp/platforms - the per-user MCPPlatformConnection record,
   no credentials) + a CustomPlatformPanel for platforms without a built-in
   flow. Below it, the Active Connections section renders one card per saved
-  platform (Open = re-run that platform's flow, Rename, Remove).
+  platform (Open = re-run that platform's flow, Rename, Remove). Below that,
+  a stats block: connected platforms / active Eepy API tokens / MCP servers
+  set up / API calls over 30 days (the account-wide GET /api/mcp/usage/summary
+  window).
 - HappyFox Help Desk is Template #1: seeded at startup in `main.py`
   (`seed_mcp_templates()`, idempotent) with `approved_by_admin=True`, and runs
   on the **modular sidecar runtime** (`runtime=mcp-server`) from the
@@ -1002,6 +1005,7 @@ All under `/api/mcp` (router prefix in `api/mcp_endpoints.py`):
 | `POST /api/mcp/config/{template_id}/test?instance=` | Test stored credentials live; the verdict is recorded on the row (`last_error`) | USER / Tool Key |
 | `POST /api/mcp/config/{template_id}/discover?instance=` | Per-user tool discovery: the SAME ephemeral-sidecar tools/list capture the superuser route uses (shared `capture_tools_for_config`), storing the ROW's per-connection capture (`discovered_tools_json`) and returning the `{tool_count, added, removed, changed}` diff against the row's previous capture. Charged on the same per-user budget as the proxy/test; rate-limited 429 when over | USER |
 | `GET /api/mcp/config/{template_id}/usage?instance=` | Per-instance usage stats read off the metering rows: `{template_id, instance_key, calls, responses, series}` — `calls` / `responses` are windowed to the fixed 30-day range (`USAGE_WINDOW_DAYS`; `responses` = ok only), `series` is calls per day for the last 30 days (zero-filled, oldest → newest). See "Metering" | USER |
+| `GET /api/mcp/usage/summary` | The overview's account-wide stat: `{calls, responses, errors, last_used}` over the SAME fixed 30-day window (`_usage_window_start()`), summed across ALL of the caller's templates + instances. Raw rows retain >= 1 year (billing); this does not sum beyond the window | USER |
 | `GET/POST/PUT /api/mcp/proxy/{template_id}/{tool_name}` | The core proxy: decrypt in memory → call upstream → stream back. ALSO bound at `/api/mcp/{template_id}/{tool_name}` (no `proxy` segment) via `mcp_proxy_alias` so pre-fix Open WebUI spec imports (which call the base-URL + path shape) keep working | USER / Tool Key |
 | `POST /api/mcp/mcp` | The native MCP endpoint (AI Platform connector): streamable-HTTP JSON-RPC (`initialize`, `tools/list`, `tools/call`) served by `api/mcp_stream.py` — per-user tool list, proxy-equivalent calls, `eepy__status` built-in. NOT a FastAPI route (ASGI middleware + SDK session manager); see "Native MCP endpoint" below | USER / Tool Key |
 | `GET /api/mcp/.well-known/oauth-protected-resource` + `GET /.well-known/oauth-protected-resource/api/mcp/mcp` | RFC 9728 protected-resource metadata for the native MCP endpoint - the same document under both well-known forms; the document the endpoint's 401 `WWW-Authenticate` names (served by `api/mcp_oauth_inbound.py`) | public |

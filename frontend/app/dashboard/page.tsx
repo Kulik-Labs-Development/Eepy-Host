@@ -87,14 +87,23 @@ export default function OverviewPage() {
   const [platforms, setPlatforms] = useState<PlatformConnection[]>([]);
   const [editingPlatform, setEditingPlatform] = useState<number | null>(null);
   const [editName, setEditName] = useState('');
+  // The stats block's other three numbers: active API tokens (the
+  // /api/mcp/api-keys fetch the rework had dropped) + the account-wide
+  // 30-day call total (null = the fetch has not resolved yet).
+  const [activeKeyCount, setActiveKeyCount] = useState(0);
+  const [usageSummary, setUsageSummary] = useState<{
+    calls: number;
+    responses: number;
+    errors: number;
+    last_used: string | null;
+  } | null>(null);
 
   // The Overview's focal layer: the Connect section, Active Connections,
-  // then the 3-card grid - one stagger wave on first mount (play stays 1,
-  // so a re-render never replays it). The header is chrome and never
-  // participates. (The stats block lands between them in a later 12-20
-  // beat.)
+  // the stats block, then the 3-card grid - one stagger wave on first
+  // mount (play stays 1, so a re-render never replays it). The header is
+  // chrome and never participates.
   const rootRef = useRef<HTMLDivElement>(null);
-  useStaggerIn(rootRef, 1, 3);
+  useStaggerIn(rootRef, 1, 4);
 
   useEffect(() => {
     async function fetchLatestProfile() {
@@ -120,14 +129,23 @@ export default function OverviewPage() {
 
   const loadConfigs = useCallback(async () => {
     try {
-      const cfgRes = await fetch(`${getApiUrl()}/api/mcp/config/list`, {
-        headers: authHeaders(),
-        cache: 'no-store',
-      });
+      const [cfgRes, keysRes, usageRes] = await Promise.all([
+        fetch(`${getApiUrl()}/api/mcp/config/list`, { headers: authHeaders(), cache: 'no-store' }),
+        fetch(`${getApiUrl()}/api/mcp/api-keys`, { headers: authHeaders(), cache: 'no-store' }),
+        fetch(`${getApiUrl()}/api/mcp/usage/summary`, { headers: authHeaders(), cache: 'no-store' }),
+      ]);
       if (cfgRes.ok) {
         const data = await cfgRes.json();
         const list: MyConfig[] = Array.isArray(data) ? data : data.configs || [];
         setActiveConfigs(list);
+      }
+      if (keysRes.ok) {
+        const data = await keysRes.json();
+        const list: { is_active: boolean }[] = Array.isArray(data) ? data : [];
+        setActiveKeyCount(list.filter((k) => k.is_active).length);
+      }
+      if (usageRes.ok) {
+        setUsageSummary(await usageRes.json());
       }
     } catch {
       // Offline backend - keep last known state.
@@ -337,6 +355,30 @@ export default function OverviewPage() {
             ))}
           </div>
         )}
+      </section>
+
+      {/* Stats (12-20): the four overview numbers - connected platforms
+          (the Active Connections count), active Eepy API tokens, MCP
+          servers set up, and API calls over the last 30 days (the metering
+          rows keep 365+ days; the stat uses the same fixed 30-day window
+          as the per-server cards). */}
+      <section data-stagger className="stagger grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="panel pixel-caps p-4 sm:p-5 [--cap:theme('colors.eepy.blush')]">
+          <p className="font-pixel font-bold text-2xl text-ink">{platforms.length}</p>
+          <p className="text-[11px] text-ink-dim font-body mt-1.5">Connected platforms</p>
+        </div>
+        <div className="panel pixel-caps p-4 sm:p-5 [--cap:theme('colors.eepy.sage')]">
+          <p className="font-pixel font-bold text-2xl text-ink">{activeKeyCount}</p>
+          <p className="text-[11px] text-ink-dim font-body mt-1.5">Active Eepy API tokens</p>
+        </div>
+        <div className="panel pixel-caps p-4 sm:p-5 [--cap:theme('colors.eepy.lilac')]">
+          <p className="font-pixel font-bold text-2xl text-ink">{activeConfigs.length}</p>
+          <p className="text-[11px] text-ink-dim font-body mt-1.5">MCP servers set up</p>
+        </div>
+        <div className="panel pixel-caps p-4 sm:p-5 [--cap:theme('colors.eepy.amber')]">
+          <p className="font-pixel font-bold text-2xl text-ink">{usageSummary ? usageSummary.calls : null}</p>
+          <p className="text-[11px] text-ink-dim font-body mt-1.5">Eepy API calls, over 30 days</p>
+        </div>
       </section>
 
       {/* Dashboard Grid */}

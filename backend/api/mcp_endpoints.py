@@ -2140,6 +2140,45 @@ def mcp_config_usage(
     }
 
 
+@router.get("/usage/summary")
+def mcp_usage_summary(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Usage totals for the overview page's stats block: the account's
+    metered MCP tool calls over the fixed 30-day window (the same
+    `_usage_window_start()` the per-instance cards use), summed across all
+    of the caller's templates and instances.
+
+    - `calls`: every metered MCP tool call this account has made in the
+      window; `responses` = the ones that came back clean; `errors` =
+      calls - responses.
+    - `last_used`: the newest in-window row's created_at (None = no calls
+      in the window).
+
+    Read-time aggregation over the raw mcp_usage_events rows (the
+    admin_usage_user_detail pattern scoped to the caller) - no counter
+    column, no new table. The raw rows retain >= 1 year (billing); this
+    just does not sum beyond the window (the per-instance contract).
+    """
+    window_start = _usage_window_start()
+    scope = (
+        db.query(MCPUsageEvent)
+        .filter(
+            MCPUsageEvent.user_id == current_user.id,
+            MCPUsageEvent.created_at >= window_start,
+        )
+    )
+    calls = int(scope.count() or 0)
+    responses = int(scope.filter(MCPUsageEvent.ok.is_(True)).count() or 0)
+    last_used = scope.with_entities(func.max(MCPUsageEvent.created_at)).scalar()
+    return {
+        "calls": calls,
+        "responses": responses,
+        "errors": calls - responses,
+        "last_used": _iso_dt(_coerce_dt(last_used)),
+    }
+
 
 # ---------------------------------------------------------------------------
 # Superuser historical usage view (Admin Panel): LIFETIME per-user aggregates
