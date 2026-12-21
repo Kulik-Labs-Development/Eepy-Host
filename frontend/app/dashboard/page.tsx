@@ -374,6 +374,14 @@ export default function OverviewPage() {
         <div className="panel pixel-caps p-4 sm:p-5 [--cap:theme('colors.eepy.lilac')]">
           <p className="font-pixel font-bold text-2xl text-ink">{activeConfigs.length}</p>
           <p className="text-[11px] text-ink-dim font-body mt-1.5">MCP servers set up</p>
+          {activeConfigs.length === 0 && (
+            <AnimatedLink
+              href="/dashboard/servers/library"
+              className="text-[11px] font-body text-eepy-lilac mt-1 inline-block hover:text-ink"
+            >
+              Set one up now
+            </AnimatedLink>
+          )}
         </div>
         <div className="panel pixel-caps p-4 sm:p-5 [--cap:theme('colors.eepy.amber')]">
           <p className="font-pixel font-bold text-2xl text-ink">{usageSummary ? usageSummary.calls : null}</p>
