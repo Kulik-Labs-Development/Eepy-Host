@@ -283,25 +283,6 @@ body::after {
     height: 0.55rem;
     border: 1px solid rgba(0, 0, 0, 0.35);
   }
-
-  /* --- AI client marks (landing) ----------------------------------------- */
-
-  /* The official platform marks rendered as monochrome silhouettes in the
-     hero pink: the mark's own alpha channel is the mask (set inline per
-     icon), and the fill is the tagline color, so the row reads as one
-     palette with the text. The multicolor originals stay for the marquee. */
-  .client-mark {
-    display: inline-block;
-    width: 2.5rem;
-    height: 2.5rem;
-    background-color: theme('colors.eepy.pink');
-    -webkit-mask-position: center;
-    -webkit-mask-repeat: no-repeat;
-    -webkit-mask-size: contain;
-    mask-position: center;
-    mask-repeat: no-repeat;
-    mask-size: contain;
-  }
 }
 
 @layer utilities {

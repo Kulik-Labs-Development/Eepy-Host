@@ -1,5 +1,6 @@
 import React from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { KeyRound, Box, BarChart3 } from 'lucide-react';
 import ZzzLogo from '../src/components/ZzzLogo';
 
@@ -76,16 +77,7 @@ export default function LandingPage() {
           <p className="font-pixel font-bold text-sm text-ink mb-4">Point it at the clients you already run</p>
           <div className="flex justify-center items-center gap-5 flex-wrap">
             {CLIENTS.map((c) => (
-              <span
-                key={c.name}
-                role="img"
-                aria-label={c.name}
-                className="client-mark"
-                style={{
-                  WebkitMaskImage: `url(${c.icon})`,
-                  maskImage: `url(${c.icon})`,
-                }}
-              />
+              <Image key={c.name} src={c.icon} alt={c.name} width={40} height={40} />
             ))}
           </div>
           <p className="text-ink-dim text-sm font-body mt-4">
